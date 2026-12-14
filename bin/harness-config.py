@@ -83,10 +83,17 @@ def glob_to_regex(pattern: str) -> re.Pattern[str]:
     return re.compile("".join(parts))
 
 
+def normalize_rel_path(path: str) -> str:
+    p = path.strip()
+    while p.startswith("./"):
+        p = p[2:]
+    return p.lstrip("/")
+
+
 def match_glob(path: str, pattern: str) -> bool:
-    clean_path = path.lstrip("./")
+    clean_path = normalize_rel_path(path)
     if pattern.endswith("/**"):
-        prefix = pattern[:-3].lstrip("/")
+        prefix = normalize_rel_path(pattern[:-3])
         if clean_path == prefix or clean_path.startswith(prefix + "/"):
             return True
     return glob_to_regex(pattern).match(clean_path) is not None
@@ -229,14 +236,14 @@ def load_merged_config(
 def verify_paths(cfg: dict[str, Any], role: str, task_file: str, paths: list[str]) -> list[str]:
     bad: list[str] = []
     questions = "planning/QUESTIONS.md"
-    task_clean = task_file.lstrip("./") if task_file else ""
+    task_clean = normalize_rel_path(task_file) if task_file else ""
     executor_denied = dedupe(
         UNIVERSAL_PROTECTED_PATHS + UNIVERSAL_EXECUTOR_EXTRA_DENY + cfg["protectedPaths"]
     )
     test_paths = cfg["testPaths"]
 
     for raw in paths:
-        p = raw.strip().lstrip("./")
+        p = normalize_rel_path(raw)
         if not p:
             continue
         if role == "planner_reviewer":
