@@ -1,0 +1,254 @@
+# Agent Harness
+
+A reusable, spec-driven multi-agent development harness for building software with LLM coding agents across any technology stack (iOS, Web Frontend, Backend, Android, CLI).
+
+**Core philosophy:** Humans own the product design and specs (`docs/spec/`). Agents plan, implement, test, and review code against those specs under strict permission boundaries and automated checks. Humans verify the finished build using a concrete QA checklist.
+
+---
+
+## How it works (at a glance)
+
+```text
+1. Design (Human + strong model in chat)
+     └─► Write/update specs in docs/spec/ (and optional UI boards in docs/design/)
+2. Plan (scripts/run-plan.sh plan "<phase>")
+     └─► Planner agent breaks specs into small tasks in planning/tasks/pending/ + a QA file
+3. Execute (scripts/run-plan.sh execute)
+     ├─► Executor agent implements one task per fresh session → scripts/check.sh → auto-commit
+     ├─► Tester agent writes spec-derived tests in a separate session (never reads implementation bodies)
+     └─► Reviewer agent audits every commit against specs, runs visual/preview checks → pass | fix | needs-developer
+4. Manual QA (Human + scripts/run-plan.sh qa)
+     └─► Human runs the QA file, fills Pass/Fail/Comments → script turns Fails & comments into fix tasks
+5. Merge & clean (git merge + scripts/clean-run.sh)
+```
+
+### Roles
+
+| Role | Default runner | Does | Never does |
+|---|---|---|---|
+| **Designer** | Developer + strong model in chat | Makes design decisions, writes `docs/spec/` and `docs/design/` | Writes production code |
+| **Planner** | Claude Code (`PLANNER_MODEL`) | Reads specs, writes tasks (`planning/tasks/pending/`), `planning/PLAN.md`, and QA file | Edits code or specs, runs shell commands |
+| **Executor** | OpenCode (`EXECUTOR_MODEL`) | Implements one task in a fresh session, runs `scripts/build.sh`, writes `## Handover` | Commits, edits specs/harness, runs the app |
+| **Tester** | OpenCode (`TESTER_MODEL`, separate session) | Writes & runs unit tests strictly from spec worked examples and public signatures | Edits production code, alters expected values to match buggy code |
+| **Reviewer** | Claude Code (`REVIEWER_MODEL`, stronger than Executor) | Audits every task against specs, runs stack preview checks, disposes handover risks, checks QA coverage | Edits production code or specs, runs the app |
+| **Verifier** | Developer | Runs the QA file in the target environment, triages findings, merges | — |
+
+The workflow is tool-agnostic: models and limits live in each project's `scripts/automation.env`.
+
+---
+
+## Repository structure
+
+```text
+agent-harness/
+├── bin/
+│   ├── init.sh                # Non-destructively bootstraps a new or in-progress project
+│   ├── sync.py                # Renders agent configs, permissions, and script wrappers from harness.json + stack.json
+│   ├── doctor.py              # Checks CLI tools, installed skills, MCP servers, and stack setup
+│   └── harness-config.py      # Merges stack.json + harness.json and enforces role path boundaries
+├── core/
+│   ├── AGENTS.md              # Universal coding-agent instructions (synced to project root)
+│   ├── CLAUDE.md              # @AGENTS.md (synced to project root)
+│   ├── docs/
+│   │   ├── AUTOMATION.md      # Universal Planner / Executor / Tester / Reviewer rules
+│   │   ├── DOC-FORMAT.md      # Spec and Markdown documentation conventions
+│   │   ├── TASK-FORMAT.md     # Task file format and Verification types
+│   │   └── QA-FORMAT.md       # Manual QA file format and fix-round rules
+│   ├── scripts/
+│   │   ├── run-plan.sh        # Orchestrator: plan | execute | review | qa | qa --resume
+│   │   ├── check.sh           # Sync drift check + 4,000-token context budget + build.sh + test.sh
+│   │   ├── follow-log.sh      # Live-formats Claude Code stream-json logs (requires jq)
+│   │   └── clean-run.sh       # Archives run.log and cleans transient logs after merge
+│   └── templates/
+│       ├── QUESTIONS.md       # Starter open-questions log
+│       └── automation.env     # Starter model & tool config
+└── stacks/
+    ├── README.md              # How to author stack packs (with Web, Backend, Android recipes)
+    └── ios-swift/             # Reusable iOS / Swift 6 / SwiftUI stack pack
+        ├── stack.json         # Recommended MCPs (Sosumi), Xcode plugin, skills, CLI prereqs, role tools
+        ├── SETUP.md           # Step-by-step developer onboarding for iOS
+        ├── rules.md           # Reusable Swift 6 & SwiftUI rules (SW1–SW10)
+        ├── automation.md      # iOS Planner / Tester / Reviewer addendum (RenderPreview, withKnownIssue)
+        ├── swiftlint-base.yml # Reusable SwiftLint base configuration
+        ├── scripts/           # Reusable swiftlint.sh and Xcode update-skills.sh
+        └── templates/         # Starter harness.json, build.sh, test.sh
+```
+
+---
+
+## How projects consume this repository
+
+Each project adds `agent-harness` as a Git submodule at `.harness/`.
+
+Why a submodule at `.harness/`?
+- **Version-pinned per project:** Upgrading the harness for a Web project never breaks an in-flight iOS feature.
+- **Readable inside agent sandboxes:** Because `.harness/` lives inside the project workspace, Claude Code, OpenCode, and IDE agents can read `.harness/core/docs/*` and `.harness/stacks/*` without escaping the workspace sandbox.
+- **One manifest (`harness.json`) drives everything:** `python3 .harness/bin/sync.py` merges `stacks/<name>/stack.json` defaults with the project's `harness.json` and generates all tool-specific config files automatically:
+  - `AGENTS.md` and `CLAUDE.md`
+  - `.claude/settings.json` and `.claude/automation-settings.json`
+  - `.mcp.json` (when MCP servers are configured)
+  - `opencode.json`, `.opencode/agents/executor.md`, and `.opencode/agents/tester.md`
+  - Thin executable wrappers in `scripts/{run-plan.sh,check.sh,follow-log.sh,clean-run.sh}`
+  - `.claude/skills -> ../.agents/skills` symlink (and any `bundled` stack skills)
+
+`scripts/check.sh` runs `python3 .harness/bin/sync.py --check` on every check so generated configs can never silently drift out of sync with `harness.json` or `.harness/`.
+
+---
+
+## Adding `agent-harness` to a project
+
+### Option A: Brand-new project
+
+From the root of your new Git repository:
+
+```sh
+# 1. Add the submodule (replace with your GitHub URL once pushed)
+git submodule add git@github.com:<you>/agent-harness.git .harness
+
+# 2. Scaffold project files (use --stack ios-swift, or --stack none for a custom stack)
+.harness/bin/init.sh --stack none
+```
+
+Then configure the three project-owned pieces:
+1. **`harness.json`** — set `projectName`, `sourcePaths`, `testPaths`, `protectedPaths`, `deniedShellCommands`, `mcpServers`, and `qa.target`.
+2. **`scripts/build.sh` and `scripts/test.sh`** — implement the two project contract scripts:
+   - `scripts/build.sh`: compiles/typechecks and runs all linters (exits non-zero on error).
+   - `scripts/test.sh [--build-only]`: runs unit tests (with `--build-only`, compiles tests without running assertions for deferred-test tasks).
+3. **`docs/project-rules.md`** (or `docs/<stack>-rules.md`) — document your folder layout, architecture boundaries, and project-specific rules.
+
+Finally, sync configs and verify your environment:
+
+```sh
+python3 .harness/bin/sync.py
+python3 .harness/bin/doctor.py
+scripts/check.sh
+```
+
+### Option B: Project already in progress
+
+`.harness/bin/init.sh` is **non-destructive**: it never overwrites existing `harness.json`, `scripts/build.sh`, `scripts/test.sh`, `scripts/automation.env`, `planning/QUESTIONS.md`, or `docs/*-rules.md`.
+
+1. Run `git submodule add <url> .harness` and `.harness/bin/init.sh --stack <stack|none>`.
+2. If your repo already has an `AGENTS.md` or `CLAUDE.md` with project-specific instructions, move those project-specific bullets into `docs/project-rules.md` before running `sync.py` (which manages the universal `AGENTS.md` and `CLAUDE.md`).
+3. Merge your existing build/lint/test commands into `scripts/build.sh` and `scripts/test.sh`.
+4. Run `python3 .harness/bin/sync.py`, `python3 .harness/bin/doctor.py`, and `scripts/check.sh`.
+5. You do **not** need to write specs for legacy code upfront — add specs under `docs/spec/` incrementally for new features or refactors.
+
+### Cloning a project that uses `.harness`
+
+```sh
+git clone --recurse-submodules <project-repo-url>
+# Or, if already cloned without --recurse-submodules:
+git submodule update --init --recursive
+```
+
+---
+
+## Day-to-day workflow inside a project
+
+### 1. Design
+Write or update the feature spec in `docs/spec/` following `.harness/core/docs/DOC-FORMAT.md` (metadata block, numbered rule IDs that never change, worked examples, out of scope). Commit spec changes on `main`.
+
+### 2. Plan
+```sh
+scripts/run-plan.sh plan "<phase>: <specs, rule IDs, out of scope>"
+# Follow live in another terminal:
+scripts/follow-log.sh planning/run/logs/plan.log
+```
+Review `planning/PLAN.md`, `planning/tasks/pending/`, and the generated QA file. Resolve any `Severity: blocking` items in `planning/QUESTIONS.md` before executing.
+
+### 3. Execute & Review
+```sh
+scripts/run-plan.sh execute
+```
+- Runs every pending task in dependency order (Executor or Tester per task).
+- Runs `scripts/check.sh` and verifies role path boundaries after each attempt.
+- Commits each passing task and moves it to `planning/tasks/done/`.
+- Automatically runs the final code review when no pending tasks remain (re-run manually with `scripts/run-plan.sh review [--redo|--full]`).
+- Stops and notifies you only on: blocking questions, exhausted retries/crashes, spike gates, QA ready, or merge ready.
+
+### 4. Manual QA & fix rounds
+1. Test the build using the plan's QA file (`planning/qa/<N>-<topic>.md`) and fill in its last Results table (`Pass`, `Fail`, `Accepted`, `N/A`). Do not commit yet.
+2. If any `Fail` requires a spec change, update `docs/spec/` on the `auto/...` branch first and prefix **What you saw** with `Spec updated YYYY-MM-DD (<rule IDs>): ...`.
+3. Run:
+   ```sh
+   scripts/run-plan.sh qa
+   ```
+   - If all rows pass with no comments → **Ready to merge**.
+   - Otherwise → Planner turns every `Fail` and comment into fix tasks (or blocking questions → resolve in specs, commit, then run `scripts/run-plan.sh qa --resume`).
+4. Run `scripts/run-plan.sh execute` to apply fixes and re-verify.
+
+### 5. Merge & clean
+Merge `auto/...` into `main`, then archive timings and delete transient logs:
+
+```sh
+scripts/clean-run.sh
+```
+
+---
+
+## Upgrading the harness in a project
+
+1. Make and commit changes in the `agent-harness` repo (and push to GitHub).
+2. In each consuming project:
+   ```sh
+   git submodule update --remote .harness
+   python3 .harness/bin/sync.py
+   python3 .harness/bin/doctor.py
+   scripts/check.sh
+   ```
+3. Review `git diff` and commit the bumped `.harness` pointer plus any updated generated configs.
+
+---
+
+## Understanding `harness.json`
+
+Every consuming project has a single `harness.json` at repo root. All fields are optional except `projectName`; values from `stacks/<name>/stack.json` are inherited automatically and merged with project overrides:
+
+```json
+{
+  "schemaVersion": 1,
+  "projectName": "MyApp",
+  "stacks": ["ios-swift"],
+  "projectRules": ["docs/ios-rules.md"],
+  "sourcePaths": ["MyApp/**", "Packages/**"],
+  "testPaths": ["Packages/MyAppCore/Tests/**"],
+  "protectedPaths": ["Packages/MyAppCore/Package.swift"],
+  "askPaths": ["Packages/MyAppCore/Package.swift"],
+  "deniedShellCommands": [],
+  "mcpServers": {},
+  "disabledMcpServers": [],
+  "skills": ["swiftui-specialist", "swiftui-whats-new-27"],
+  "tokenBudget": 4000,
+  "qa": {
+    "target": "the iPhone",
+    "language": "Spanish"
+  }
+}
+```
+
+- **`stacks`**: Stack packs to inherit from `.harness/stacks/<name>/`.
+- **`projectRules`**: Project-specific rule files (counted alongside `AGENTS.md`, `CLAUDE.md`, and stack `rules.md` against the 4,000-token context budget).
+- **`sourcePaths`**: Directories denied to Planner and Reviewer (`automation-settings.json`).
+- **`testPaths`**: Only paths the Tester agent is allowed to edit (besides the active task file and `planning/QUESTIONS.md`).
+- **`protectedPaths` / `askPaths`**: Extra files protected from Executor edits (merged with universal harness files and stack defaults).
+- **`deniedShellCommands`**: Underlying build/test commands blocked so agents always use `scripts/build.sh` and `scripts/test.sh`.
+- **`mcpServers` / `disabledMcpServers`**: Add project MCP servers or disable a stack's default MCP server.
+- **`skills`**: Skills enabled for this project (verified by `doctor.py`; synced automatically for `bundled` stacks).
+- **`reviewPreflight`**: Optional shell command checked before `scripts/run-plan.sh review` runs (inherits from stack; set `""` to disable).
+
+---
+
+## Adding a new technology stack
+
+See [`stacks/README.md`](stacks/README.md) for the full `stack.json` schema, skill strategies (`bundled`, `script`, `external`), and concrete recipes for Web TypeScript, Backend (Go/Python/Node), and Android Kotlin.
+
+---
+
+## Periodic harness review
+
+Review the harness after every major feature (or every ~10 tasks):
+1. Run `scripts/check.sh` and check the context size line (keep total base + stack + project rules under 4,000 tokens).
+2. Read the `## Handover` sections of recently completed tasks. Turn recurring mistakes or **Risks** into automated checks/linters first; add a prose rule only when a check cannot express it.
+3. Delete rules that a linter now enforces or that no task needed.
+4. Keep stack skills up to date (for iOS: run `scripts/update-skills.sh` after Xcode updates).

@@ -1,0 +1,62 @@
+# QA file format
+
+Used by the planner to write the plan's QA file, `planning/qa/<first task number>-<topic>.md` (for example `planning/qa/012-checkout-flow.md`). The developer runs it in the target QA environment after the code review and fills in the Results table. Executors and testers do not read this file.
+
+## Rules
+
+- **From the spec, never from the code.** Every expected result comes from a spec rule. Put the rule IDs in every non-setup use case title (setup use cases like "Create the test data" omit rule IDs). Quote UI labels in the QA language specified in `harness.json` / `docs/*-rules.md` (if any), from `docs/spec/` and its glossary.
+- **Covers every `Verification: device` / `manual` task.** Each acceptance criterion that needs the running app/service is checked by at least one use case.
+- **Concrete.** One action per step and one visible result per step: what appears, what it reads, what status/response occurs. No "works correctly". Give exact values, times, or strings.
+- **Self-contained.** A setup use case builds the data the others need. Say when a use case needs a fresh install/database, logged-out state, specific feature flag, or environment setting.
+- **Few and short.** About 8–15 use cases and at most 8 steps each (setup use cases are exempt from the 8-step cap). Say what is not tested.
+- **Known limits.** List under `**Known limit:**` only behavior explicitly accepted by the spec (cite the rule ID) or a confirmed platform constraint — never to excuse a bug.
+- **Screenshots.** Keep screenshot files out of the repository (never commit images). When something looks wrong, take a screenshot, reference it in **What you saw** as `See image Test-<N>` (matching the use case number), and attach it in the design or planner chat.
+- **Results values:**
+  - `Pass`: matches the expected result. Any text in **What you saw** on a `Pass` or `N/A` row is a comment, and `scripts/run-plan.sh qa` hands it to the planner, who acts on it (fix task, question, or QA file change; `.harness/core/docs/AUTOMATION.md`, *QA failures*). Leave the cell empty when there is nothing to act on.
+  - `Fail`: breaks the spec or looks wrong; write what you saw (and `See image Test-<N>` if applicable).
+  - `Accepted`: fails the expected result, and the developer intentionally ships it as it is (explain why in **What you saw**; note if the spec should follow — no fix task is created).
+  - `N/A`: cannot be run in this build or environment (explain why in **What you saw**).
+  - Empty cell: not run yet.
+- **Superseded QA files.** When an entire QA file stops applying (for example a spike QA file whose debug code was removed by a later task), add `Status: superseded by <path> (<reason>)` directly under the `# QA:` title instead of filling every row with `N/A`.
+- **Fix rounds.** After a QA round with `Fail`s, the planner adds `## Results, round N` below the previous Results table with only the failed use cases and any use case whose rule IDs the fix tasks touch. Earlier Results tables stay intact. When a spec change alters a use case's steps or expected results, edit that use case section in place and add `Updated for round N (<rule IDs>).` under its **Goal:** — do not duplicate use case bodies under `## Results, round N`.
+- **The reviewer** adds use cases only in a `## Added by review N` section at the end, in the same format, and never edits the planner's.
+
+## Template
+
+```md
+# QA: <topic>
+<!-- Optional, only when obsolete: Status: superseded by planning/qa/<file>.md (<reason>) -->
+
+## About this build
+- What is new, in one line per item, in the user's words.
+- Target QA environment and language (from `harness.json` / project rules).
+- **Known limit:** behavior accepted by the spec (`<rule ID>`) or confirmed platform constraint that might look like a bug.
+- **Not tested here:** what this file does not cover.
+
+## Before you start
+- Settings, permissions, fixtures, and state needed.
+- Take a screenshot when something looks wrong (reference as `See image Test-<N>` in What you saw; attach in chat, never commit).
+
+## Results
+
+| # | Use case | Pass / Fail | What you saw |
+|---|---|---|---|
+| 1 | Create the test data | | |
+| 2 | <title> (<rule IDs>) | | |
+
+---
+
+## 1. Create the test data
+**Goal:** build the test data the other use cases need.
+
+| Step | Action | Expected result |
+|---|---|---|
+| 1 | ... | ... |
+
+## 2. <title> (<rule IDs>)
+**Goal:** one sentence.
+
+| Step | Action | Expected result |
+|---|---|---|
+| 1 | Click / Tap **Start** | The flow starts |
+```

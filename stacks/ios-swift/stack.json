@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "name": "ios-swift",
+  "description": "Modern iOS / Swift 6 / SwiftUI app stack",
+  "defaultProtectedPaths": [
+    ".swiftlint.yml",
+    "**/project.pbxproj"
+  ],
+  "defaultDeniedShellCommands": [
+    "xcodebuild *",
+    "swift test *"
+  ],
+  "reviewPreflight": "pgrep -x Xcode >/dev/null || { echo 'Review needs Xcode open with the project (the reviewer renders previews through it). Open it, then run: scripts/run-plan.sh review' >&2; exit 1; }",
+  "mcpServers": {
+    "sosumi": {
+      "recommended": true,
+      "purpose": "Up-to-date Apple framework & SDK docs for verifying recent APIs",
+      "claude": {
+        "type": "http",
+        "url": "https://sosumi.ai/mcp"
+      },
+      "opencode": {
+        "type": "remote",
+        "url": "https://sosumi.ai/mcp"
+      },
+      "claudeToolPrefix": "mcp__sosumi",
+      "roles": ["planner", "executor", "reviewer"]
+    }
+  },
+  "agentPlugins": [
+    {
+      "name": "xcode-integration",
+      "agent": "claude-code",
+      "requiredFor": "Reviewer (RenderPreview)",
+      "install": "claude plugin install xcode-integration@xcode",
+      "manualSetup": "In Xcode Settings, set 'Allow External Agents to Use Xcode Tools' to Always or While Xcode is Open."
+    }
+  ],
+  "skills": {
+    "strategy": "script",
+    "syncScript": "scripts/update-skills.sh",
+    "recommended": [
+      {
+        "name": "swiftui-specialist",
+        "when": "Unusual SwiftUI work (custom Layout, animation, Environment, tricky ForEach)"
+      },
+      {
+        "name": "swiftui-whats-new-27",
+        "when": "iOS 27 SwiftUI APIs"
+      }
+    ],
+    "optional": [
+      {
+        "name": "app-intents-specialist",
+        "when": "App Intents & Shortcuts"
+      },
+      {
+        "name": "swift-concurrency",
+        "when": "Non-trivial actors or Swift 6 concurrency migrations"
+      },
+      {
+        "name": "modernize-tests",
+        "when": "Migrating XCTest suites to Swift Testing"
+      }
+    ]
+  },
+  "prerequisites": [
+    {
+      "name": "xcodebuild",
+      "check": "command -v xcodebuild",
+      "install": "Install Xcode from the Mac App Store"
+    },
+    {
+      "name": "swiftlint",
+      "check": "command -v swiftlint",
+      "install": "brew install swiftlint"
+    }
+  ],
+  "roleTools": {
+    "planner": [
+      "mcp__sosumi"
+    ],
+    "reviewer": [
+      "${XCODE_MCP}__RenderPreview",
+      "mcp__sosumi"
+    ]
+  }
+}

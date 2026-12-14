@@ -1,0 +1,255 @@
+# Base SwiftLint configuration for ios-swift stack projects.
+# Loaded together with each project's .swiftlint.yml overlay via:
+#   swiftlint lint --strict --quiet --config .harness/stacks/ios-swift/swiftlint-base.yml --config .swiftlint.yml
+
+excluded:
+  - "**/.build"
+  - "**/DerivedData"
+
+# Curated opt-in rules: correctness, performance, and readability rules that are
+# widely enabled in the community. Very opinionated rules (explicit_type_interface,
+# explicit_acl, no_magic_numbers, one_declaration_per_file, ...) are left out on purpose.
+opt_in_rules:
+  # Correctness and safety
+  - discouraged_none_name
+  - discouraged_optional_boolean
+  - discouraged_optional_collection
+  - fatal_error_message
+  - force_unwrapping
+  - identical_operands
+  - implicitly_unwrapped_optional
+  - lower_acl_than_parent
+  - overridden_super_call
+  - override_in_extension
+  - prohibited_super_call
+  - unavailable_function
+  - unhandled_throwing_task
+  - unowned_variable_capture
+  - weak_delegate
+  - yoda_condition
+  # Concurrency
+  - async_without_await
+  # Performance and idiomatic collections
+  - contains_over_filter_count
+  - contains_over_filter_is_empty
+  - contains_over_first_not_nil
+  - contains_over_range_nil_comparison
+  - empty_collection_literal
+  - empty_count
+  - empty_string
+  - first_where
+  - flatmap_over_map_reduce
+  - last_where
+  - reduce_into
+  - sorted_first_last
+  # Idiomatic Swift
+  - array_init
+  - convenience_type
+  - direct_return
+  - explicit_init
+  - joined_default_parameter
+  - legacy_multiple
+  - pattern_matching_keywords
+  - prefer_key_path
+  - prefer_self_in_static_references
+  - prefer_self_type_over_type_of_self
+  - prefer_zero_over_explicit_init
+  - redundant_nil_coalescing
+  - redundant_self
+  - redundant_type_annotation
+  - return_value_from_void_function
+  - self_binding
+  - shorthand_optional_binding
+  - static_operator
+  - toggle_bool
+  - unneeded_escaping
+  - unneeded_parentheses_in_closure_argument
+  - untyped_error_in_catch
+  # Documentation
+  - local_doc_comment
+  # File layout
+  - file_name
+  # SwiftUI and accessibility
+  - accessibility_label_for_image
+  - accessibility_trait_for_button
+  - private_swiftui_state
+  # Formatting and whitespace
+  - closure_end_indentation
+  - closure_spacing
+  - collection_alignment
+  - comma_inheritance
+  - literal_expression_end_indentation
+  - modifier_order
+  - multiline_arguments
+  - multiline_function_chains
+  - multiline_literal_brackets
+  - multiline_parameters
+  - multiline_parameters_brackets
+  - number_separator
+  - operator_usage_whitespace
+  - period_spacing
+  - sorted_imports
+  - vertical_parameter_alignment_on_call
+  - vertical_whitespace_closing_braces
+  - vertical_whitespace_opening_braces
+
+line_length:
+  warning: 120
+  error: 200
+  ignores_urls: true
+
+identifier_name:
+  excluded:
+    - id
+    - x
+    - y
+
+# Trailing commas in multiline literals keep diffs one line per element.
+trailing_comma:
+  mandatory_comma: true
+
+cyclomatic_complexity:
+  ignores_case_statements: true
+
+number_separator:
+  minimum_length: 5
+
+# A file is named after its type, or `Owner+Topic.swift` for extensions.
+file_name:
+  excluded:
+    - PreviewSupport.swift
+
+custom_rules:
+  localized_ui_literal:
+    name: "Localized UI literal"
+    message: "Use a generated String Catalog symbol, or Text(verbatim:) for debug-only text (SW5)."
+    regex: '(\bText|\bButton|\bLabel|\bToggle|\bSection|\bTextField|\bPicker|\.navigationTitle|\.alert|\.confirmationDialog|\.accessibilityLabel|\.accessibilityHint|\.accessibilityValue)\(\s*"'
+    severity: error
+
+  no_string_localized_literal:
+    name: "No String(localized:) string literal"
+    message: "Use a generated symbol: String(localized: .symbol) instead of a raw string literal (SW5)."
+    regex: '\bString\(\s*localized:\s*"'
+    excluded_match_kinds: [comment, doccomment, string]
+    severity: error
+
+  one_type_per_file:
+    name: "One type per file"
+    message: "One non-private top-level type per file. Nest supporting types in their owner, or move them to their own file."
+    regex: '^(?:(?:public|internal|package)\s+)?(?:final\s+)?(?:struct|class|enum|actor|protocol)\s+\w+[\s\S]*?\n(?:(?:public|internal|package)\s+)?(?:final\s+)?(?:struct|class|enum|actor|protocol)\s+\w+'
+    severity: error
+
+  view_helper_builder:
+    name: "View helper property or builder"
+    message: "Split the view into a separate View struct instead of a computed `some View` property or a @ViewBuilder helper (SW1)."
+    regex: '(?:^\s*(?:(?:private|fileprivate|internal|public)\s+)?(?:static\s+)?var\s+(?!body\b)\w+\s*:\s*some\s+View\b|@ViewBuilder\s+(?:(?:private|fileprivate|internal|public|static)\s+)*(?:func\s+(?!body\b)\w+|var\s+(?!body\b)\w+\s*:\s*some\b))'
+    excluded_match_kinds: [comment, doccomment, string]
+    severity: error
+
+  view_without_preview:
+    name: "View without preview"
+    message: "Add at least one #Preview with realistic sample data (SW6)."
+    excluded: ".*\\+.*\\.swift$"
+    regex: '\A(?![\s\S]*#Preview)[\s\S]*?^\s*(?:(?:public|internal|private|fileprivate)\s+)?struct\s+\w+\s*:\s*(?:[\w.]+\s*,\s*)*View\b'
+    severity: error
+
+  no_bold_modifier:
+    name: "No .bold() modifier"
+    message: "Use explicit .fontWeight(_:) instead of .bold() (SW9)."
+    regex: '\.bold\s*\('
+    excluded_match_kinds: [comment, doccomment, string]
+    severity: error
+
+  no_fixed_font_size:
+    name: "No fixed font size"
+    message: "Use semantic text styles (.body, .subheadline, ...) or @ScaledMetric instead of a fixed font size (SW9)."
+    regex: '(?:\.font\(\s*\.system|\bFont\.system)\(\s*size:\s*[0-9]'
+    excluded_match_kinds: [comment, doccomment, string]
+    severity: error
+
+  no_custom_font:
+    name: "No custom fonts"
+    message: "Use system text styles only, never custom fonts (SW9)."
+    regex: '(?:\.font\(\s*\.custom|\bFont\.custom)\s*\('
+    excluded_match_kinds: [comment, doccomment, string]
+    severity: error
+
+  no_raw_color:
+    name: "No literal RGB/HSB/hex colors"
+    message: "Use system semantic colors only, never literal RGB/HSB/white/CGColor (SW9)."
+    regex: '\bColor\(\s*(?:red:|hue:|white:|#colorLiteral|cgColor:)'
+    excluded_match_kinds: [comment, doccomment, string]
+    severity: error
+
+  no_any_view:
+    name: "No AnyView"
+    message: "Avoid AnyView; use concrete View structs or @ViewBuilder switches (SW2)."
+    regex: '\bAnyView\b'
+    excluded_match_kinds: [comment, doccomment, string]
+    severity: error
+
+  no_foreach_indices:
+    name: "No ForEach over indices or enumerated"
+    message: "Pass stable Identifiable elements to ForEach instead of .indices or .enumerated() (SW2)."
+    regex: '\bForEach\([^)]*(?:\.indices\b|\.enumerated\(\))'
+    excluded_match_kinds: [comment, doccomment, string]
+    severity: error
+
+  no_legacy_observable:
+    name: "Use @Observable instead of ObservableObject"
+    message: "Use @Observable with @State / @Environment instead of ObservableObject, @StateObject, @ObservedObject, or @EnvironmentObject."
+    regex: '\b(?:ObservableObject|@StateObject|@ObservedObject|@EnvironmentObject)\b'
+    excluded_match_kinds: [comment, doccomment, string]
+    severity: error
+
+  no_uiscreen_main:
+    name: "No UIScreen.main"
+    message: "Avoid UIScreen.main; use GeometryReader, containerRelativeFrame, or environment metrics."
+    regex: '\bUIScreen\.main\b'
+    excluded_match_kinds: [comment, doccomment, string]
+    severity: error
+
+  soft_deprecated_swiftui_types:
+    name: "Soft-deprecated SwiftUI type"
+    message: "Soft-deprecated SwiftUI type (e.g. NavigationView -> NavigationStack, ActionSheet -> confirmationDialog, PresentationMode -> dismiss, ContentSizeCategory -> DynamicTypeSize, RotationGesture -> RotateGesture, MagnificationGesture -> MagnifyGesture)."
+    regex: '\b(?:NavigationView|ActionSheet|PresentationMode|NavigationViewStyle|MenuButton|AnimatableModifier|ContentSizeCategory|RotationGesture|MagnificationGesture)\b'
+    excluded_match_kinds: [comment, doccomment, string]
+    severity: error
+
+  soft_deprecated_swiftui_modifiers:
+    name: "Soft-deprecated SwiftUI modifier"
+    message: "Soft-deprecated SwiftUI modifier; use the modern replacement (foregroundStyle, clipShape, ignoresSafeArea, tint, navigationTitle, toolbar, toolbarVisibility, textInputAutocapitalization, autocorrectionDisabled, Tab, preferredColorScheme)."
+    regex: '\.(?:foregroundColor|cornerRadius|edgesIgnoringSafeArea|accentColor|navigationBarTitle|navigationBarItems|navigationBarHidden|statusBarHidden|autocapitalization|disableAutocorrection|tabItem|colorScheme)\s*\('
+    excluded_match_kinds: [comment, doccomment, string]
+    severity: error
+
+  soft_deprecated_swiftui_properties:
+    name: "Soft-deprecated SwiftUI property"
+    message: "Soft-deprecated SwiftUI property; use \\.dismiss/\\.isPresented, \\.dynamicTypeSize, \\.autocorrectionDisabled, .topBarLeading, or .topBarTrailing."
+    regex: '(?:\\\.presentationMode|\\\.sizeCategory|\\\.disableAutocorrection|\.navigationBarLeading|\.navigationBarTrailing)\b'
+    excluded_match_kinds: [comment, doccomment, string]
+    severity: error
+
+  no_localized_string_key:
+    name: "No LocalizedStringKey"
+    message: "Use LocalizedStringResource instead of LocalizedStringKey (SW5)."
+    regex: ':\s*LocalizedStringKey\b'
+    excluded_match_kinds: [comment, doccomment, string]
+    severity: error
+
+  no_print_logging:
+    name: "No print logging"
+    message: "Use structured logging instead of print/debugPrint/dump/NSLog/os_log."
+    regex: '\b(print|debugPrint|dump|NSLog|os_log)\s*\('
+    excluded_match_kinds: [comment, doccomment, string]
+    severity: error
+
+  logger_only_in_log:
+    name: "Loggers only in Log.swift"
+    message: "Use centralized Logger instances instead of creating a Logger directly."
+    excluded: ".*/Diagnostics/Log\\.swift$"
+    regex: '\b(Logger|OSLog)\s*\('
+    excluded_match_kinds: [comment, doccomment, string]
+    severity: error
+
+reporter: xcode

@@ -1,0 +1,77 @@
+# Stack packs
+
+A stack pack under `stacks/<name>/` bundles reusable rules, tooling metadata, MCP recommendations, skills, and linter defaults for a specific technology (such as iOS/SwiftUI, Web/TypeScript, Backend Go/Python/Node, or Android/Kotlin).
+
+Projects opt into one or more stacks via `"stacks": ["<name>"]` in `harness.json`.
+
+## Stack pack structure
+
+```text
+stacks/<name>/
+├── stack.json          # Required: machine-readable defaults, MCPs, plugins, skills, prerequisites
+├── SETUP.md            # Recommended: human onboarding checklist (why each tool/MCP/skill is used)
+├── rules.md            # Recommended: concise coding rules loaded on every task (keep small — 4k token budget!)
+├── automation.md       # Optional: stack-specific Planner / Tester / Reviewer rules
+├── skills/             # Optional: custom skills bundled inside this stack (when skills.strategy == "bundled")
+├── scripts/            # Optional: reusable linter / skill-sync helpers
+└── templates/          # Optional: starter harness.json, build.sh, test.sh used by bin/init.sh
+```
+
+## `stack.json` schema
+
+```json
+{
+  "schemaVersion": 1,
+  "name": "web-ts",
+  "description": "TypeScript web frontend (React / Next.js / Vite)",
+  "defaultProtectedPaths": ["eslint.config.*", "tsconfig.json", "package.json"],
+  "defaultAskPaths": ["package.json"],
+  "defaultDeniedShellCommands": ["npm test *", "pnpm test *", "npx vitest *"],
+  "reviewPreflight": "",
+  "mcpServers": {
+    "context7": {
+      "recommended": true,
+      "purpose": "Up-to-date library documentation",
+      "claude": { "type": "http", "url": "https://mcp.context7.com/mcp" },
+      "opencode": { "type": "remote", "url": "https://mcp.context7.com/mcp" },
+      "claudeToolPrefix": "mcp__context7",
+      "roles": ["planner", "executor", "reviewer"]
+    }
+  },
+  "agentPlugins": [],
+  "skills": {
+    "strategy": "bundled",
+    "recommended": [
+      { "name": "react-patterns", "when": "Non-trivial state, suspense, or performance work" }
+    ],
+    "optional": []
+  },
+  "prerequisites": [
+    { "name": "node", "check": "command -v node", "install": "Install Node.js LTS" },
+    { "name": "pnpm", "check": "command -v pnpm", "install": "corepack enable pnpm" }
+  ],
+  "roleTools": {
+    "planner": ["mcp__context7"],
+    "reviewer": ["mcp__context7"]
+  }
+}
+```
+
+### Skill strategies
+
+- **`bundled`**: Place skills in `stacks/<name>/skills/<skill-name>/SKILL.md`. `bin/sync.py` copies enabled skills into the project's `.agents/skills/` and verifies they stay in sync.
+- **`script`**: Extract skills from a local SDK/tool via a stack script (for example `stacks/ios-swift/scripts/update-skills.sh` pulls Apple's skills from `Xcode.app`). `bin/doctor.py` checks that `.agents/skills/<name>/SKILL.md` exists and prints the script command if missing.
+- **`external`**: Document the install command in `SETUP.md`; `bin/doctor.py` verifies presence in `.agents/skills/<name>/SKILL.md`.
+
+## Recipes for other technologies
+
+| Concern | `ios-swift` (included) | `web-ts` (React / Next / Vite) | `backend-*` (Go / Python / Node) | `android-kotlin` (Jetpack Compose) |
+|---|---|---|---|---|
+| `scripts/build.sh` | `xcodebuild` + `swiftlint.sh` | `tsc --noEmit` + `eslint` + `build` | `go build` / `ruff`+`mypy` / `cargo check` | `./gradlew assembleDebug ktlintCheck detekt` |
+| `scripts/test.sh [--build-only]` | `xcodebuild test` / `build-for-testing` | `vitest run` / `tsc --noEmit` | `go test ./...` / `pytest` / `go test -c` | `./gradlew testDebugUnitTest` / `compileDebugUnitTestKotlin` |
+| `defaultDeniedShellCommands` | `xcodebuild *`, `swift test *` | `npm test *`, `pnpm test *`, `npx vitest *` | `go test *`, `pytest *`, `cargo test *` | `./gradlew *`, `gradle *` |
+| Tester defect marker (`automation.md`) | `withKnownIssue` | `test.fails(...)` | `t.Skip("KNOWN: R4")` / `@pytest.mark.xfail` | `@Ignore("KNOWN: R4")` |
+| Reviewer visual check (`automation.md`) | Xcode `RenderPreview` | Playwright / Storybook (or N/A) | N/A | Compose Preview / Paparazzi (or N/A) |
+| `reviewPreflight` | `pgrep -x Xcode` | Optional (none or dev-server check) | None (`""`) | Optional (none) |
+| Recommended MCPs (`stack.json`) | `sosumi`, Xcode plugin | `context7`, optional `playwright` | `context7` | `context7` |
+| `qa.target` (`harness.json`) | `"the iPhone"` | `"Chrome / staging"` | `"staging API / Postman"` | `"Android device / emulator"` |

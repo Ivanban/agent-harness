@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "projectName": "__PROJECT_NAME__",
+  "stacks": ["ios-swift"],
+  "projectRules": ["docs/ios-rules.md"],
+  "sourcePaths": ["__PROJECT_NAME__/**", "Packages/**"],
+  "testPaths": ["Packages/__PROJECT_NAME__Core/Tests/**"],
+  "protectedPaths": [
+    "Packages/__PROJECT_NAME__Core/Package.swift"
+  ],
+  "askPaths": [
+    "Packages/__PROJECT_NAME__Core/Package.swift"
+  ],
+  "skills": [
+    "swiftui-specialist",
+    "swiftui-whats-new-27"
+  ],
+  "qa": {
+    "target": "the iPhone"
+  }
+}

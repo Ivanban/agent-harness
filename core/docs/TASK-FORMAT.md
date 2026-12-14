@@ -1,0 +1,48 @@
+# Task file format
+
+Used by the planner to write task files in `planning/tasks/pending/`. Executors and testers do not need to read this file.
+
+`Skills:` is optional: omit it unless the task does something unusual (see the skill index in the project's stack/project rules). `Read:` lists section or rule IDs only, as a fallback for the quoted rules. Every task has a **Rules** section that quotes each spec rule it depends on, verbatim, with its ID, and the conflict line shown below. Keep required reading per task (`AGENTS.md`, stack rules, project rules, the task file) concise — aim for ≤ 6k words (10k hard cap) and about 2–4 files and 4–6 requirements per task so smaller/open-source models execute reliably.
+
+`Verification:` says how the task is checked:
+- `unit`: pure logic, tested by a separate tester task written from the spec.
+- `unit (tests: <tester-id>)`: when an executor task intentionally changes existing tested behavior or public APIs (breaking old test assertions until its paired tester task updates them). `scripts/run-plan.sh` runs `scripts/check.sh --build-only` on the executor task and runs the full test suite on the paired tester task next.
+- `preview`: UI/visual output checked by the stack's preview/visual tool (if configured in `.harness/stacks/<stack>/automation.md`).
+- `device` or `manual`: behavior only visible in the running app/service/browser; covered by a use case in the plan's QA file (`.harness/core/docs/QA-FORMAT.md`), which the developer runs manually.
+- `spike (<qa-file>)`: exploratory spike validating platform or integration assumptions before dependent tasks run; `scripts/run-plan.sh execute` commits the spike and stops immediately until the developer validates it and re-runs `execute`.
+- `build-only`: glue code with no logic of its own.
+
+```md
+# 00N — Title
+
+Role: Tester                     <- only for test tasks; omitted means Executor
+Read: a.md (R4, R7), b.md (A5)   <- rule IDs only; fallback for the Rules section
+Skills: <skill-name> (<ref.md>)  <- optional; omit unless unusual work
+Depends on: 00M
+Verification: unit               <- unit | unit (tests: 00M) | preview | device | manual | spike (<qa-file>) | build-only
+
+## Goal
+One or two sentences.
+
+## Files
+- Create: path
+- Modify: path
+
+## Rules
+Quoted verbatim from the spec, each with its ID and file (e.g. **R4** `engine.md`). Rules the quoted text leans on but that are not quoted are named as `see R14 (not quoted)`. Design values are quoted from `design-tokens.md` by token ID when applicable.
+If a quoted rule conflicts with the spec, the spec wins. Flag it, don't resolve it.
+
+## Requirements
+Numbered, concrete, referencing the quoted rules (e.g. engine R4).
+
+## Acceptance criteria
+Checked according to `Verification:` (unit tests, preview/visual render, or QA file).
+- Builds with no new warnings.
+- Specific, checkable items (e.g. worked example E4 produces the expected values).
+
+## Out of scope
+What not to touch.
+
+## Handover
+Appended by the executor or tester at the end of the task (`AGENTS.md`, *Handover*). The planner leaves it out.
+```

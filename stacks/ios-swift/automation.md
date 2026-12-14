@@ -1,0 +1,22 @@
+# iOS / SwiftUI automation addendum
+
+Stack-specific additions to `.harness/core/docs/AUTOMATION.md` for `ios-swift` projects. Read only the section matching your role.
+
+## Planner
+
+- **Documentation tool:** Sosumi MCP (`mcp__sosumi`) is available to verify recent Apple APIs before writing tasks.
+- **Config boundaries:** Never plan a task that changes `project.pbxproj`, `Package.swift`, entitlements, capabilities, or build settings; log those in `planning/QUESTIONS.md`.
+- **Previews (SW6):** Ask for new `#Preview`s only for states that are hard to reach in the running app. Interactive behavior and navigation belong in the QA file.
+- **Skills:** List `Skills:` only for unusual work (see `.harness/stacks/ios-swift/rules.md` and `docs/ios-rules.md`).
+
+## Executor and Tester
+
+- **Tester defect marking:** Mark failing code defects with Swift Testing's `withKnownIssue` + the spec rule ID (never alter expected values to match buggy code).
+- **Tester handover:** Include the iOS Simulator name reported by `scripts/test.sh`.
+- **Executor `To verify`:** Name only the `#Preview`s that show this task's change and what each must show (following any locale/text-size rules in `docs/ios-rules.md`).
+
+## Reviewer
+
+- **Tools:** The Xcode plugin's `RenderPreview` renders SwiftUI previews; Sosumi MCP verifies doubtful Apple APIs. Never write that you cannot render previews without having called `RenderPreview`, and quote its error in **Checked** if it fails.
+- **Previews (step 3):** For every `Verification: preview` task, you must call `RenderPreview` on the previews its handover names (in every locale required by `docs/ios-rules.md`), and compare the rendered images with its acceptance criteria, the quoted rules, and its design board. Skipping a preview without calling `RenderPreview` disqualifies `VERDICT: pass`, and so does a failed render: if a render fails, write `VERDICT: needs-developer` and quote the exact error in **Checked**.
+- **Known issues (step 4):** Inspect every `withKnownIssue` added in the commit range; each one represents a code defect.
