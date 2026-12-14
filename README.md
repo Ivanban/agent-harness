@@ -35,6 +35,12 @@ A reusable, spec-driven multi-agent development harness for building software wi
 
 The workflow is tool-agnostic: models and limits live in each project's `scripts/automation.env`.
 
+### Prerequisites
+
+- **Core tools:** `git`, `python3` (stdlib only, no pip packages), and `jq` (`brew install jq`, used by `scripts/follow-log.sh`)
+- **For automated runs (`scripts/run-plan.sh`):** [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (`claude`, used for Planner and Reviewer) and [OpenCode](https://opencode.ai/) (`opencode`, used for Executor and Tester). Edit `scripts/automation.env` after running `opencode models` to pick any model providers configured on your machine.
+- **Stack tools (optional):** checked automatically by `python3 .harness/bin/doctor.py` (see `stacks/<name>/SETUP.md`).
+
 ---
 
 ## Repository structure
@@ -102,8 +108,8 @@ Why a submodule at `.harness/`?
 From the root of your new Git repository:
 
 ```sh
-# 1. Add the submodule (replace with your GitHub URL once pushed)
-git submodule add git@github.com:<you>/agent-harness.git .harness
+# 1. Add the submodule
+git submodule add https://github.com/Ivanban/agent-harness.git .harness
 
 # 2. Scaffold project files (use --stack ios-swift, or --stack none for a custom stack)
 .harness/bin/init.sh --stack none
@@ -128,7 +134,7 @@ scripts/check.sh
 
 `.harness/bin/init.sh` is **non-destructive**: it never overwrites existing `harness.json`, `scripts/build.sh`, `scripts/test.sh`, `scripts/automation.env`, `planning/QUESTIONS.md`, or `docs/*-rules.md`.
 
-1. Run `git submodule add <url> .harness` and `.harness/bin/init.sh --stack <stack|none>`.
+1. Run `git submodule add https://github.com/Ivanban/agent-harness.git .harness` and `.harness/bin/init.sh --stack <stack|none>`.
 2. If your repo already has an `AGENTS.md` or `CLAUDE.md` with project-specific instructions, move those project-specific bullets into `docs/project-rules.md` before running `sync.py` (which manages the universal `AGENTS.md` and `CLAUDE.md`).
 3. Merge your existing build/lint/test commands into `scripts/build.sh` and `scripts/test.sh`.
 4. Run `python3 .harness/bin/sync.py`, `python3 .harness/bin/doctor.py`, and `scripts/check.sh`.
@@ -252,3 +258,11 @@ Review the harness after every major feature (or every ~10 tasks):
 2. Read the `## Handover` sections of recently completed tasks. Turn recurring mistakes or **Risks** into automated checks/linters first; add a prose rule only when a check cannot express it.
 3. Delete rules that a linter now enforces or that no task needed.
 4. Keep stack skills up to date (for iOS: run `scripts/update-skills.sh` after Xcode updates).
+
+---
+
+## Contributing & License
+
+Contributions (especially new stack packs under `stacks/`) are welcome — see [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+Released into the public domain under [The Unlicense](LICENSE): copy, modify, fork, and use freely for any purpose, with no restrictions.

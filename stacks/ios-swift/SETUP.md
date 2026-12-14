@@ -10,7 +10,7 @@ Install the local tools checked by `python3 .harness/bin/doctor.py`:
 brew install swiftlint jq
 ```
 
-Make sure Xcode is installed and selected (`xcode-select -p`) and that you have an iOS Simulator runtime matching your project's deployment target.
+Make sure Xcode is installed and selected (`xcode-select -p`) and that you have an iOS Simulator runtime matching your project's deployment target. Adjust `IOS_VERSION` / `PREFERRED` in your project's `scripts/test.sh` and the skill list in `scripts/update-skills.sh` if you target a different Xcode/iOS release.
 
 ## 2. Sosumi MCP (recommended)
 
