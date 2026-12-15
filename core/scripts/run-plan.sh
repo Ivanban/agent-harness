@@ -239,17 +239,9 @@ deferred_tester_id() {
     sed -n 's/^Verification:[[:space:]]*unit[[:space:]]*(tests:[[:space:]]*\([0-9][0-9]*\)).*/\1/p' "$1" | head -1
 }
 
-# Rows of the last "## Results" table: number<TAB>result (lowercase, trimmed)<TAB>1 if "What you saw" has text.
+# Rows of the active QA round's Results table(s): number<TAB>result (lowercase, trimmed)<TAB>1 if "What you saw" has text.
 qa_results() {
-    start=$(grep -n '^## Results' "$1" | tail -1 | cut -d: -f1)
-    [ -n "$start" ] || return
-    awk -F'|' -v start="$start" '
-        NR > start && (/^##+ / || /^---/) { exit }
-        NR > start && $2 ~ /^[[:space:]]*[0-9]+[[:space:]]*$/ {
-            n = $2; r = $4; c = $5
-            gsub(/^[[:space:]]+|[[:space:]]+$/, "", n); gsub(/^[[:space:]]+|[[:space:]]+$/, "", r); gsub(/^[[:space:]]+|[[:space:]]+$/, "", c)
-            print n "\t" tolower(r) "\t" (c == "" ? 0 : 1)
-        }' "$1"
+    python3 -I "$HARNESS_DIR/bin/qa-results.py" "$1"
 }
 
 run_task() {
@@ -460,7 +452,7 @@ review() {
     if [ "$mode" != "--full" ] && { [ "$round" -gt 1 ] || [ "$qround" -gt 0 ]; } && [ -n "$prev_base" ]; then
         scope="Fix round ($AUTOMATION_DOC, Reviewer, Fix rounds). Base commit: $prev_base. Previous review: $prev_file."
     fi
-    claude -p "Act as the Reviewer ($AUTOMATION_DOC, Reviewer$STACK_AUTO_NOTE). $scope Checks log: $check_log (passed). QA file: $(qa_file). Write the review to $out.$last" \
+    claude -p "Act as the Reviewer ($AUTOMATION_DOC, Reviewer$STACK_AUTO_NOTE). $scope Review tag: $tag. Checks log: $check_log (passed). QA file: $(qa_file). Write the review to $out.$last" \
         --model "$REVIEWER_MODEL" --permission-mode acceptEdits --allowedTools "$REVIEWER_TOOLS" \
         --settings "$CLAUDE_AUTO_SETTINGS" \
         --output-format stream-json --verbose \
@@ -502,11 +494,11 @@ qa() {
         git add -- "$file" && git commit -q -m "Record QA results: $file" -- "$file"
     fi
     ensure_branch
-    results=$(qa_results "$file")
+    results=$(qa_results "$file") || die "Failed to parse Results tables in $file."
     [ -n "$results" ] || die "No Results table found in $file."
     open=$(printf '%s\n' "$results" | awk -F'\t' '$2 == "" { printf "%s ", $1 }')
     bad=$(printf '%s\n' "$results" | awk -F'\t' '$2 != "" && $2 !~ /^(pass|fail|accepted|n\/a)$/ { printf "%s ", $1 }')
-    [ -z "$open" ] || die "QA incomplete: use case(s) $open have no result in the last Results table of $file."
+    [ -z "$open" ] || die "QA incomplete: use case(s) $open have no result in the active Results table(s) of $file."
     [ -z "$bad" ] || die "Use case(s) $bad in $file: write Pass, Fail, Accepted or N/A."
     fails=$(printf '%s\n' "$results" | awk -F'\t' '$2 == "fail" { printf "%s ", $1 }')
     # A comment on a Pass or N/A row is a finding too (QA-FORMAT.md, Results values).

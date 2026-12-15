@@ -89,7 +89,7 @@ Runs once when no tasks are left, in Claude Code on a stronger model than the ex
    - Environment-only runtime risk → cover it with a QA use case in step 6.
    - Already resolved by a later task in the same range, or informational-only → note why it is dismissed.
    List every handover Risk/deviation and its disposition (`fixed` / `questioned` / `qa-covered` / `dismissed`) in **Checked**.
-6. **QA coverage.** Read the QA file that `planning/PLAN.md` names (if any). If an acceptance criterion of a `Verification: device` or `Verification: manual` task, or a risk from steps 2 or 5, has no use case, add use cases in a `## Added by review N` section at the end and add their rows to the last Results table (`.harness/core/docs/QA-FORMAT.md`). Never edit the planner's use cases.
+6. **QA coverage.** Read the QA file that `planning/PLAN.md` names (if any). If an acceptance criterion of a `Verification: device` or `Verification: manual` task, or a risk from steps 2 or 5, has no use case, add use cases in a `## Added by review <tag>` section at the end and append their rows to the last Results table (do not create a separate Results table; `.harness/core/docs/QA-FORMAT.md`). Never edit the planner's use cases.
 
 **Fix rounds.** When the prompt says *Fix round*, review only the commits from its base commit to `HEAD` (the fix tasks) and the previous review it names, if any. Steps 1, 2, and 5 for those commits; step 3 only for the previews/visual checks they name; confirm each finding of the previous review that they fix. Copy the previous review's unfixed findings into **Findings** without checking them again. Step 6 only for the use cases of the last Results table.
 

@@ -19,7 +19,7 @@ Used by the planner to write the plan's QA file, `planning/qa/<first task number
   - Empty cell: not run yet.
 - **Superseded QA files.** When an entire QA file stops applying (for example a spike QA file whose debug code was removed by a later task), add `Status: superseded by <path> (<reason>)` directly under the `# QA:` title instead of filling every row with `N/A`.
 - **Fix rounds.** After a QA round with `Fail`s, the planner adds `## Results, round N` below the previous Results table with only the failed use cases and any use case whose rule IDs the fix tasks touch. Earlier Results tables stay intact. When a spec change alters a use case's steps or expected results, edit that use case section in place and add `Updated for round N (<rule IDs>).` under its **Goal:** — do not duplicate use case bodies under `## Results, round N`.
-- **The reviewer** adds use cases only in a `## Added by review N` section at the end, in the same format, and never edits the planner's.
+- **The reviewer** adds new use cases in a `## Added by review <tag>` section at the end (using the review tag, e.g. `1` or `qa1-1`) and appends their rows to the last `## Results` table — never create a separate Results table under `## Added by review`, and never edit the planner's use cases.
 
 ## Template
 
