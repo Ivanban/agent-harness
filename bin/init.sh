@@ -82,7 +82,10 @@ copy_if_missing "$HARNESS_DIR/core/templates/automation.env" "scripts/automation
 
 # 3. Project rules stub
 RULES_PATH="docs/project-rules.md"
-[ "$STACK" = "ios-swift" ] && RULES_PATH="docs/ios-rules.md"
+if [ "$STACK" != "none" ] && [ -f "$HARNESS_DIR/stacks/$STACK/stack.json" ]; then
+    stack_rules_path=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("defaultProjectRules", ""))' "$HARNESS_DIR/stacks/$STACK/stack.json")
+    [ -n "$stack_rules_path" ] && RULES_PATH="$stack_rules_path"
+fi
 if [ ! -e "$PROJECT_ROOT/$RULES_PATH" ]; then
     cat > "$PROJECT_ROOT/$RULES_PATH" <<EOF
 # $PROJECT_NAME project rules

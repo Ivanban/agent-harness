@@ -144,6 +144,7 @@ def load_merged_config(
     stack_automation: list[str] = []
     stack_skill_configs: list[dict[str, Any]] = []
     role_tools: dict[str, list[str]] = {"planner": [], "reviewer": []}
+    tool_vars: dict[str, str] = {}
     review_preflight: str = ""
     stack_manifests: dict[str, dict[str, Any]] = {}
 
@@ -168,6 +169,8 @@ def load_merged_config(
             review_preflight = sm["reviewPreflight"]
         for role in ("planner", "reviewer"):
             role_tools[role].extend((sm.get("roleTools") or {}).get(role, []))
+        for var_name, var_val in (sm.get("toolVars") or {}).items():
+            tool_vars[var_name] = str(var_val)
         if (stack_dir / "rules.md").is_file():
             stack_rules.append(f"{rel_harness}/stacks/{stack_name}/rules.md")
         if (stack_dir / "automation.md").is_file():
@@ -192,6 +195,8 @@ def load_merged_config(
 
     for role in ("planner", "reviewer"):
         role_tools[role].extend((project.get("roleTools") or {}).get(role, []))
+    for var_name, var_val in (project.get("toolVars") or {}).items():
+        tool_vars[var_name] = str(var_val)
 
     project_rules: list[str] = list(project.get("projectRules", []))
     if not project_rules:
@@ -223,6 +228,7 @@ def load_merged_config(
             "planner": dedupe(role_tools["planner"]),
             "reviewer": dedupe(role_tools["reviewer"]),
         },
+        "toolVars": tool_vars,
         "reviewPreflight": review_preflight,
         "qa": {
             "target": qa_target,
@@ -267,8 +273,27 @@ def verify_paths(cfg: dict[str, Any], role: str, task_file: str, paths: list[str
     return bad
 
 
+def expand_tool_vars(items: list[str], tool_vars: dict[str, str]) -> list[str]:
+    """Expands ${VAR} placeholders using os.environ first, falling back to stack/project toolVars."""
+    pattern = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+    def _replace(match: re.Match[str]) -> str:
+        name = match.group(1)
+        env_val = os.environ.get(name)
+        if env_val:
+            return env_val
+        if name in tool_vars:
+            return tool_vars[name]
+        return match.group(0)
+
+    return [pattern.sub(_replace, item) for item in items]
+
+
 def cmd_shell_env(cfg: dict[str, Any]) -> None:
-    planner_base = ["Read", "Grep", "Glob", "Write", "Edit"] + cfg["roleTools"]["planner"]
+    tool_vars = cfg.get("toolVars") or {}
+    planner_base = ["Read", "Grep", "Glob", "Write", "Edit"] + expand_tool_vars(
+        cfg["roleTools"]["planner"], tool_vars
+    )
     reviewer_base = [
         "Read",
         "Grep",
@@ -278,7 +303,7 @@ def cmd_shell_env(cfg: dict[str, Any]) -> None:
         "Bash(git diff *)",
         "Bash(git log *)",
         "Bash(git show *)",
-    ] + cfg["roleTools"]["reviewer"]
+    ] + expand_tool_vars(cfg["roleTools"]["reviewer"], tool_vars)
 
     kv = {
         "HARNESS_PROJECT_NAME": cfg["projectName"],

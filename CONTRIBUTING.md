@@ -20,9 +20,13 @@ Contributions are welcome — especially new technology stack packs (`stacks/<na
 
 ## Core changes
 
-- Keep `core/` strictly technology-agnostic (no framework-, OS-, or project-specific names).
+- Keep `bin/` and `core/` strictly technology-agnostic (no stack-, framework-, or language-specific names; all stack specifics belong in `stacks/<name>/`).
 - Keep `bin/*.py` on the Python 3 standard library only (zero external `pip` dependencies).
 - Keep `core/AGENTS.md` concise so projects stay comfortably within the 4,000-token base budget.
+- Run the harness self-check before committing:
+  ```sh
+  python3 tests/check-harness.py
+  ```
 
 ## License
 

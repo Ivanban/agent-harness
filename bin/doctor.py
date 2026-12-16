@@ -39,7 +39,7 @@ def main() -> int:
     # 1. Core + Stack CLI prerequisites
     print("\n== CLI prerequisites")
     core_prereqs = [
-        {"name": "git", "check": "command -v git", "install": "Install Git / Xcode Command Line Tools"},
+        {"name": "git", "check": "command -v git", "install": "Install Git"},
         {"name": "python3", "check": "command -v python3", "install": "Install Python 3"},
         {"name": "jq", "check": "command -v jq", "install": "brew install jq (needed by scripts/follow-log.sh)"},
     ]

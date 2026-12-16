@@ -24,6 +24,7 @@ stacks/<name>/
   "schemaVersion": 1,
   "name": "web-ts",
   "description": "TypeScript web frontend (React / Next.js / Vite)",
+  "defaultProjectRules": "docs/web-rules.md",
   "defaultProtectedPaths": ["eslint.config.*", "tsconfig.json", "package.json"],
   "defaultAskPaths": ["package.json"],
   "defaultDeniedShellCommands": ["npm test *", "pnpm test *", "npx vitest *"],
@@ -50,12 +51,18 @@ stacks/<name>/
     { "name": "node", "check": "command -v node", "install": "Install Node.js LTS" },
     { "name": "pnpm", "check": "command -v pnpm", "install": "corepack enable pnpm" }
   ],
+  "toolVars": {
+    "CONTEXT7_MCP": "mcp__context7"
+  },
   "roleTools": {
-    "planner": ["mcp__context7"],
-    "reviewer": ["mcp__context7"]
+    "planner": ["${CONTEXT7_MCP}"],
+    "reviewer": ["${CONTEXT7_MCP}"]
   }
 }
 ```
+
+- **`defaultProjectRules`** *(optional)*: path of the project-rules stub created by `bin/init.sh` (defaults to `docs/project-rules.md`).
+- **`toolVars`** *(optional)*: default values for `${VAR}` placeholders inside `roleTools` (overridable via environment variables or `scripts/automation.env`). Keeps `core/scripts/run-plan.sh` free of stack-specific tool prefixes.
 
 ### Skill strategies
 

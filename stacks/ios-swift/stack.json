@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "name": "ios-swift",
   "description": "Modern iOS / Swift 6 / SwiftUI app stack",
+  "defaultProjectRules": "docs/ios-rules.md",
   "defaultProtectedPaths": [
     ".swiftlint.yml",
     "**/project.pbxproj"
@@ -76,6 +77,9 @@
       "install": "brew install swiftlint"
     }
   ],
+  "toolVars": {
+    "XCODE_MCP": "mcp__plugin_xcode-integration_xcode"
+  },
   "roleTools": {
     "planner": [
       "mcp__sosumi"

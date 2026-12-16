@@ -28,13 +28,16 @@ REPO_ROOT="${HARNESS_PROJECT_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null |
 cd "$REPO_ROOT" || exit 1
 export HARNESS_PROJECT_ROOT="$REPO_ROOT"
 
-# Load merged harness.json + stack.json defaults, then project automation.env overrides.
+# Load project automation.env first (exported so harness-config.py can expand custom toolVars),
+# then load merged harness.json + stack.json defaults.
+[ -f scripts/automation.env ] || { echo "error: missing scripts/automation.env" >&2; exit 1; }
+set -a
+. scripts/automation.env
+set +a
 eval "$(python3 -I "$HARNESS_DIR/bin/harness-config.py" shell-env)" || {
     echo "error: failed to load harness.json" >&2
     exit 1
 }
-[ -f scripts/automation.env ] || { echo "error: missing scripts/automation.env" >&2; exit 1; }
-. scripts/automation.env
 
 PROJECT_NAME="${HARNESS_PROJECT_NAME:-$(basename "$REPO_ROOT")}"
 QA_TARGET="${HARNESS_QA_TARGET:-your QA environment}"
@@ -44,13 +47,8 @@ STACK_AUTO_NOTE=""
 [ -n "${HARNESS_STACK_AUTOMATION:-}" ] && STACK_AUTO_NOTE=" and ${HARNESS_STACK_AUTOMATION}"
 
 # Default tool lists from stack.json if scripts/automation.env did not override them.
-XCODE_MCP="${XCODE_MCP:-mcp__plugin_xcode-integration_xcode}"
-if [ -z "${PLANNER_TOOLS:-}" ]; then
-    PLANNER_TOOLS="$(printf '%s' "$HARNESS_DEFAULT_PLANNER_TOOLS" | sed "s|\${XCODE_MCP}|$XCODE_MCP|g")"
-fi
-if [ -z "${REVIEWER_TOOLS:-}" ]; then
-    REVIEWER_TOOLS="$(printf '%s' "$HARNESS_DEFAULT_REVIEWER_TOOLS" | sed "s|\${XCODE_MCP}|$XCODE_MCP|g")"
-fi
+PLANNER_TOOLS="${PLANNER_TOOLS:-$HARNESS_DEFAULT_PLANNER_TOOLS}"
+REVIEWER_TOOLS="${REVIEWER_TOOLS:-$HARNESS_DEFAULT_REVIEWER_TOOLS}"
 
 RUN_DIR=planning/run
 ARBITER_DIR="$RUN_DIR/arbiter"

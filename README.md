@@ -266,7 +266,7 @@ Review the harness after every major feature (or every ~10 tasks):
 2. Read the `## Handover` sections of recently completed tasks. Turn recurring mistakes or **Risks** into automated checks/linters first; add a prose rule only when a check cannot express it.
 3. Delete rules that a linter now enforces or that no task needed.
 4. Prune superseded entries in `docs/spec/DECISIONS.md` (or split per-spec under `docs/spec/decisions/` if it grows large).
-5. Keep stack skills up to date (for iOS: run `scripts/update-skills.sh` after Xcode updates).
+5. Keep stack skills up to date (run your stack's `syncScript`, if configured in `stack.json`).
 
 ---
 
