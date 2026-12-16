@@ -258,6 +258,10 @@ def verify_paths(cfg: dict[str, Any], role: str, task_file: str, paths: list[str
         elif role == "executor":
             if any(match_glob(p, pat) for pat in executor_denied):
                 bad.append(p)
+        elif role == "spec_editor":
+            allowed = (p == questions) or match_glob(p, "docs/spec/**")
+            if not allowed:
+                bad.append(p)
         else:
             raise ValueError(f"Unknown role: {role}")
     return bad

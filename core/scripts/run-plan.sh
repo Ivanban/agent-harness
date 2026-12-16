@@ -12,8 +12,9 @@
 #                                               every Fail and every comment (What you saw on a Pass or N/A row)
 #   scripts/run-plan.sh qa --resume             After answering in the design chat the questions a QA round raised:
 #                                               the planner adds the missing fix tasks for that round
+#   scripts/run-plan.sh answer                  Resolves open blocking questions (via Spec Arbiter) and wording notes
 #
-# Follow the planner or reviewer live (needs jq): scripts/follow-log.sh planning/run/logs/plan.log
+# Follow the planner, arbiter, or reviewer live (needs jq): scripts/follow-log.sh planning/run/logs/plan.log
 
 set -u
 
@@ -52,12 +53,18 @@ if [ -z "${REVIEWER_TOOLS:-}" ]; then
 fi
 
 RUN_DIR=planning/run
+ARBITER_DIR="$RUN_DIR/arbiter"
+DESIGN_BRIEF="$RUN_DIR/design-brief.md"
 PENDING=planning/tasks/pending
 DONE=planning/tasks/done
 QUESTIONS=planning/QUESTIONS.md
 STATUS="$RUN_DIR/status.tsv"
 CLAUDE_AUTO_SETTINGS="$REPO_ROOT/.claude/automation-settings.json"
-mkdir -p "$RUN_DIR/logs"
+CLAUDE_SPEC_SETTINGS="$REPO_ROOT/.claude/spec-editor-settings.json"
+ARBITER_MODEL="${ARBITER_MODEL:-$REVIEWER_MODEL}"
+PLAN_RETRIES=0
+QA_AUTO_RESUMED=0
+mkdir -p "$RUN_DIR/logs" "$ARBITER_DIR"
 touch "$STATUS"
 
 log() { echo "[$(date '+%H:%M:%S')] $*" | tee -a "$RUN_DIR/run.log"; }
@@ -114,7 +121,7 @@ wording_questions_count() {
 
 wording_note() {
     wc=$(wording_questions_count)
-    [ "$wc" -gt 0 ] && printf ' (Also: %s wording-only spec note(s) in %s to batch-apply in the design chat.)' "$wc" "$QUESTIONS"
+    [ "$wc" -gt 0 ] && printf ' (Also: %s wording-only spec note(s) in %s — run scripts/run-plan.sh answer to apply.)' "$wc" "$QUESTIONS"
 }
 
 # status.tsv lines: id, status, attempt. The last line for an id wins.
@@ -196,11 +203,13 @@ verify_changed_paths() {
     changed_paths | python3 -I "$HARNESS_DIR/bin/harness-config.py" verify-paths "$role" "$task_file"
 }
 
+has_tty() { ( : < /dev/tty ) 2>/dev/null; }
+
 # Always interactive: notifies and waits in the terminal for the developer.
 # Sets CHOICE to retry, skip or quit.
 wait_developer() { # title message
     notify "$1" "$2"
-    if [ ! -r /dev/tty ]; then
+    if ! has_tty; then
         log "No interactive terminal (/dev/tty); stopping"
         CHOICE=quit
         return
@@ -244,6 +253,254 @@ qa_results() {
     python3 -I "$HARNESS_DIR/bin/qa-results.py" "$1"
 }
 
+arbiter_py() {
+    python3 -I "$HARNESS_DIR/bin/arbiter.py" "$@"
+}
+
+current_base_commit() {
+    if [ -n "${BASE_FILE:-}" ] && [ -f "${BASE_FILE:-}" ]; then
+        cat "$BASE_FILE"
+        return
+    fi
+    b=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+    bf="$RUN_DIR/base-$(echo "$b" | tr '/' '-')"
+    [ -f "$bf" ] && cat "$bf"
+}
+
+copy_to_clipboard() {
+    if command -v pbcopy >/dev/null 2>&1; then
+        pbcopy
+        return 0
+    elif command -v wl-copy >/dev/null 2>&1; then
+        wl-copy
+        return 0
+    elif command -v xclip >/dev/null 2>&1; then
+        xclip -selection clipboard
+        return 0
+    fi
+    return 1
+}
+
+# Commits only docs/spec and planning/QUESTIONS.md so WIP source edits stay untouched.
+commit_spec_changes() { # commit_msg
+    msg="$1"
+    set --
+    [ -d docs/spec ] && set -- "$@" docs/spec
+    [ -f "$QUESTIONS" ] && set -- "$@" "$QUESTIONS"
+    [ "$#" -gt 0 ] || return 0
+    if [ -n "$(git status --porcelain -- "$@")" ]; then
+        git add -- "$@" && git commit -q -m "$msg" -- "$@" || die "Failed to commit spec update ($msg)."
+    fi
+}
+
+# Runs the read-only Spec Arbiter on one blocking question.
+# Sets ARBITER_MD and ARBITER_VERDICT (resolved | needs-human).
+run_arbiter_for_question() { # tag q_id q_heading task_file
+    a_tag="$1"; a_qid="$2"; a_heading="$3"; a_task="${4:-}"
+    a_log="$RUN_DIR/logs/arbiter-$a_tag.log"
+    a_md="$ARBITER_DIR/$a_tag.md"
+    a_snap="$ARBITER_DIR/$a_tag.snap.json"
+    task_note=""; [ -n "$a_task" ] && task_note=" Active task: $a_task."
+    brief_note=""; [ -f "$DESIGN_BRIEF" ] && brief_note=" Phase design brief: $DESIGN_BRIEF."
+
+    log "Spec Arbiter ($a_qid): checking $a_heading"
+    arbiter_py snapshot-tree "$a_snap"
+    if claude -p "Act as the Spec Arbiter ($AUTOMATION_DOC, Spec Arbiter). Evaluate ONLY this open blocking question in $QUESTIONS: \"$a_heading\".${task_note}${brief_note} Output your structured report directly as your final response." \
+        --model "$ARBITER_MODEL" --allowedTools "Read,Grep,Glob" \
+        --settings "$CLAUDE_AUTO_SETTINGS" \
+        --output-format stream-json --verbose \
+        > "$a_log" 2>&1; then
+        arbiter_py verify-tree "$a_snap" || die "Spec Arbiter modified files unexpectedly. Inspect git status."
+        arbiter_py extract-result "$a_log" "$a_md"
+    else
+        log "Spec Arbiter ($a_qid): Claude exited with an error (see $a_log); falling back to human"
+        printf 'VERDICT: needs-human\n\n## Question\n%s\n\n## Context found\nSpec Arbiter could not run (see %s).\n' \
+            "$a_heading" "$a_log" > "$a_md"
+    fi
+    ARBITER_MD="$a_md"
+    ARBITER_VERDICT=$(arbiter_py verdict "$a_md")
+}
+
+# Applies an approved numbered option from an Arbiter report to docs/spec/ and removes the question.
+apply_spec_option() { # tag q_id q_heading arbiter_md opt_num
+    ap_tag="$1"; ap_qid="$2"; ap_heading="$3"; ap_md="$4"; ap_opt="$5"
+    [ -f "$CLAUDE_SPEC_SETTINGS" ] || {
+        echo "error: missing $CLAUDE_SPEC_SETTINGS — run: python3 ${HARNESS_REL_DIR}/bin/sync.py" > /dev/tty
+        return 1
+    }
+    ap_chosen="$ARBITER_DIR/$ap_tag-opt-$ap_opt.md"
+    ap_log="$RUN_DIR/logs/spec-apply-$ap_tag-opt-$ap_opt.log"
+    ap_snap="$ARBITER_DIR/$ap_tag.apply.snap.json"
+    arbiter_py extract-option "$ap_md" "$ap_opt" > "$ap_chosen" || return 1
+
+    log "Spec Applier ($ap_qid): applying option $ap_opt"
+    arbiter_py snapshot-tree "$ap_snap" --allow "docs/spec/**" --allow "planning/QUESTIONS.md"
+    if ! claude -p "Act as the Spec Applier ($AUTOMATION_DOC, Spec Applier). Apply the exact approved option in $ap_chosen to docs/spec/ (following ${HARNESS_REL_DIR}/core/docs/DOC-FORMAT.md) and remove the answered question \"$ap_heading\" from $QUESTIONS. Do not make any other edits." \
+        --model "$ARBITER_MODEL" --permission-mode acceptEdits --allowedTools "Read,Grep,Glob,Write,Edit" \
+        --settings "$CLAUDE_SPEC_SETTINGS" \
+        --output-format stream-json --verbose \
+        > "$ap_log" 2>&1; then
+        log "Spec Applier ($ap_qid): Claude exited with an error (see $ap_log)"
+        return 1
+    fi
+    if ! arbiter_py verify-tree "$ap_snap" --allow "docs/spec/**" --allow "planning/QUESTIONS.md"; then
+        die "Spec Applier modified forbidden path(s) outside docs/spec/ and $QUESTIONS. Inspect git status."
+    fi
+    if arbiter_py has-question "$QUESTIONS" "$ap_heading"; then
+        arbiter_py remove-question "$QUESTIONS" "$ap_heading" || true
+    fi
+    commit_spec_changes "Update spec for $ap_qid (option $ap_opt)"
+    log "Spec Applier ($ap_qid): committed option $ap_opt"
+    return 0
+}
+
+# Interactive resolution for a single needs-human blocking question.
+# Sets RESOLVE_OUTCOME to: applied | manual | skip | quit.
+resolve_question_interactive() { # tag q_id q_heading arbiter_md
+    rq_tag="$1"; rq_qid="$2"; rq_heading="$3"; rq_md="$4"
+    notify "Question $rq_qid" "Needs design decision: $rq_heading"
+    if ! has_tty; then
+        log "No interactive terminal (/dev/tty); parking question $rq_qid for: scripts/run-plan.sh answer"
+        RESOLVE_OUTCOME=skip
+        return
+    fi
+
+    opt_count=$(arbiter_py option-count "$rq_md")
+    printf '\n' > /dev/tty
+    arbiter_py print-summary "$rq_md" > /dev/tty
+
+    while :; do
+        if [ "$opt_count" -gt 0 ]; then
+            printf '  [1..%s] apply option   [c] copy for Design Chat   [d] discuss in Claude   [s] skip   [q] stop\n> ' "$opt_count" > /dev/tty
+        else
+            printf '  [c] copy for Design Chat   [d] discuss in Claude   [s] skip   [q] stop\n> ' > /dev/tty
+        fi
+        read -r ans < /dev/tty || ans=q
+        case "$ans" in
+            [1-9]|[1-9][0-9])
+                if [ "$ans" -ge 1 ] && [ "$ans" -le "$opt_count" ]; then
+                    if apply_spec_option "$rq_tag" "$rq_qid" "$rq_heading" "$rq_md" "$ans"; then
+                        RESOLVE_OUTCOME=applied
+                        return
+                    fi
+                    printf 'Spec Applier failed (check %s/logs/). Choose another option.\n' "$RUN_DIR" > /dev/tty
+                else
+                    printf 'Enter a number between 1 and %s.\n' "$opt_count" > /dev/tty
+                fi
+                ;;
+            c|C)
+                brief_file="$ARBITER_DIR/$rq_tag-chat-brief.md"
+                arbiter_py build-chat-brief "$QUESTIONS" "$rq_md" "$(current_base_commit)" > "$brief_file"
+                if copy_to_clipboard < "$brief_file"; then
+                    printf '\nCopied Design Chat brief to clipboard (also saved to %s).\n' "$brief_file" > /dev/tty
+                else
+                    printf '\n--- Copy this into your Design Chat ---\n' > /dev/tty
+                    cat "$brief_file" > /dev/tty
+                    printf '---------------------------------------\n' > /dev/tty
+                fi
+                while :; do
+                    printf 'Update docs/spec/ and remove the question in %s, then press Enter (or "b" to go back): ' "$QUESTIONS" > /dev/tty
+                    read -r wait_ans < /dev/tty || wait_ans=b
+                    case "$wait_ans" in
+                        b|B) break ;;
+                    esac
+                    if ! arbiter_py has-question "$QUESTIONS" "$rq_heading"; then
+                        commit_spec_changes "Update spec for $rq_qid (design chat)"
+                        log "Developer resolved $rq_qid via Design Chat"
+                        RESOLVE_OUTCOME=manual
+                        return
+                    fi
+                    printf 'Question "%s" is still in %s. Remove it once answered, or press "b" to go back.\n' "$rq_heading" "$QUESTIONS" > /dev/tty
+                done
+                ;;
+            d|D)
+                if [ ! -f "$CLAUDE_SPEC_SETTINGS" ]; then
+                    printf 'Missing %s — run: python3 %s/bin/sync.py\n' "$CLAUDE_SPEC_SETTINGS" "$HARNESS_REL_DIR" > /dev/tty
+                    continue
+                fi
+                d_snap="$ARBITER_DIR/$rq_tag.discuss.snap.json"
+                arbiter_py snapshot-tree "$d_snap" --allow "docs/spec/**" --allow "planning/QUESTIONS.md"
+                claude --model "$ARBITER_MODEL" --settings "$CLAUDE_SPEC_SETTINGS" \
+                    "Let's resolve this open question from $QUESTIONS: \"$rq_heading\". Read $rq_md first for the cross-spec analysis and options. Discuss with me, then once we agree, update docs/spec/ (following ${HARNESS_REL_DIR}/core/docs/DOC-FORMAT.md) and remove the question from $QUESTIONS." \
+                    < /dev/tty > /dev/tty 2>&1 || true
+                if ! arbiter_py verify-tree "$d_snap" --allow "docs/spec/**" --allow "planning/QUESTIONS.md"; then
+                    printf 'Warning: files outside docs/spec/ and %s changed during discussion. Inspect git status.\n' "$QUESTIONS" > /dev/tty
+                fi
+                if ! arbiter_py has-question "$QUESTIONS" "$rq_heading"; then
+                    commit_spec_changes "Update spec for $rq_qid (inline design)"
+                    log "Developer resolved $rq_qid via inline Claude session"
+                    RESOLVE_OUTCOME=manual
+                    return
+                fi
+                printf 'Question "%s" is still in %s.\n' "$rq_heading" "$QUESTIONS" > /dev/tty
+                ;;
+            s|S)
+                log "Developer: skip question $rq_qid"
+                RESOLVE_OUTCOME=skip
+                return
+                ;;
+            q|Q)
+                log "Developer: stop at question $rq_qid"
+                RESOLVE_OUTCOME=quit
+                return
+                ;;
+        esac
+    done
+}
+
+# Triages blocking questions (new ones relative to before_file, or all blocking if before_file is empty).
+# Sets TRIAGE_STATUS (none | resolved | answered | skipped | quit) and TRIAGE_RESOLVED_FILES.
+triage_questions() { # ctx_tag before_file task_file
+    tq_ctx="$1"; tq_before="$2"; tq_task="${3:-}"
+    tq_list="$ARBITER_DIR/$tq_ctx-list.tsv"
+    if [ -n "$tq_before" ] && [ -f "$tq_before" ]; then
+        arbiter_py diff-questions "$tq_before" "$QUESTIONS" > "$tq_list"
+    else
+        arbiter_py list-questions "$QUESTIONS" --blocking | awk -F'\t' '{print $1 "\t" $3}' > "$tq_list"
+    fi
+
+    TRIAGE_STATUS=none
+    TRIAGE_RESOLVED_FILES=""
+    tq_any_resolved=0
+    tq_any_answered=0
+    tq_any_skipped=0
+    tq_idx=0
+
+    while IFS="$(printf '\t')" read -r q_id q_heading; do
+        [ -n "$q_heading" ] || continue
+        # Skip if already removed by an earlier multi-question Design Chat turn.
+        if ! arbiter_py has-question "$QUESTIONS" "$q_heading"; then
+            tq_any_answered=1
+            continue
+        fi
+        tq_idx=$((tq_idx + 1))
+        q_tag="${tq_ctx}-${tq_idx}-$(printf '%s' "$q_id" | tr -cd 'A-Za-z0-9_-')"
+        run_arbiter_for_question "$q_tag" "$q_id" "$q_heading" "$tq_task"
+        if [ "$ARBITER_VERDICT" = "resolved" ]; then
+            log "Spec Arbiter resolved $q_id from existing spec ($ARBITER_MD)"
+            arbiter_py remove-question "$QUESTIONS" "$q_heading" || true
+            [ -z "$tq_task" ] && commit_spec_changes "Resolve false-blocker question $q_id from existing spec"
+            tq_any_resolved=1
+            TRIAGE_RESOLVED_FILES="${TRIAGE_RESOLVED_FILES:+$TRIAGE_RESOLVED_FILES }$ARBITER_MD"
+        else
+            resolve_question_interactive "$q_tag" "$q_id" "$q_heading" "$ARBITER_MD"
+            case "$RESOLVE_OUTCOME" in
+                applied|manual) tq_any_answered=1 ;;
+                skip)           tq_any_skipped=1 ;;
+                quit)           TRIAGE_STATUS=quit; return ;;
+            esac
+        fi
+    done < "$tq_list"
+
+    if [ "$tq_any_skipped" = 1 ]; then
+        TRIAGE_STATUS=skipped
+    elif [ "$tq_any_answered" = 1 ]; then
+        TRIAGE_STATUS=answered
+    elif [ "$tq_any_resolved" = 1 ]; then
+        TRIAGE_STATUS=resolved
+    fi
+}
+
 run_task() {
     f=$1; id=$(task_id "$f"); title=$(task_title "$f")
     agent=executor; model=$EXECUTOR_MODEL
@@ -252,6 +509,7 @@ run_task() {
     w=$(wording_questions_count)
     feedback=""
     attempt=0
+    arbiter_resolutions=0
     log "Task $id ($agent): $title"
     while :; do
         if [ "$attempt" -ge $((MAX_ATTEMPTS + 1)) ]; then
@@ -267,6 +525,8 @@ run_task() {
         [ "$attempt" -gt "$MAX_ATTEMPTS" ] && model=$ESCALATION_MODEL
         set_status "$id" running "$attempt"
 
+        before_q="$ARBITER_DIR/$id-attempt-$attempt-before.txt"
+        arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
         agent_log="$RUN_DIR/logs/$id-$agent-$attempt.log"
         if ! oc "$agent" "$model" "$agent_log" \
             "Run task $f in automated mode ($AUTOMATION_DOC, Executor and Tester$STACK_AUTO_NOTE).$feedback"; then
@@ -278,13 +538,26 @@ run_task() {
         fi
         if [ "$(questions_sum)" != "$q" ]; then
             log "Task $id attempt $attempt: blocking question added to $QUESTIONS"
-            wait_developer "Question in task $id" "Read $QUESTIONS, answer in the design chat, update the spec and remove the question, then press Enter to retry."
-            case "$CHOICE" in
-                retry) q=$(questions_sum); w=$(wording_questions_count); attempt=$((attempt - 1))
-                       feedback=" The developer answered your question in the spec: re-read the rules the task quotes, keep the work you already did, and finish the task."
-                       continue ;;
-                skip)  park "$id" blocked "question added to $QUESTIONS"; return ;;
-                quit)  park "$id" blocked "question added to $QUESTIONS"; die "Stopped at task $id (question in $QUESTIONS). Answer it, then run: scripts/run-plan.sh execute" ;;
+            triage_questions "task-$id-a$attempt" "$before_q" "$f"
+            case "$TRIAGE_STATUS" in
+                resolved)
+                    q=$(questions_sum); w=$(wording_questions_count)
+                    arbiter_resolutions=$((arbiter_resolutions + 1))
+                    [ "$arbiter_resolutions" -le 2 ] && attempt=$((attempt - 1))
+                    feedback=" The Spec Arbiter answered your question from existing specs: read ${TRIAGE_RESOLVED_FILES}, keep the work you already did, and finish the task."
+                    continue ;;
+                answered)
+                    q=$(questions_sum); w=$(wording_questions_count)
+                    attempt=$((attempt - 1))
+                    resolved_extra=""
+                    [ -n "$TRIAGE_RESOLVED_FILES" ] && resolved_extra=" Also read ${TRIAGE_RESOLVED_FILES}."
+                    feedback=" Your question was answered in the spec: re-read the updated rules in docs/spec/ that the task quotes,${resolved_extra} keep the work you already did, and finish the task."
+                    continue ;;
+                skipped)
+                    park "$id" blocked "question added to $QUESTIONS"; return ;;
+                quit)
+                    park "$id" blocked "question added to $QUESTIONS"
+                    die "Stopped at task $id (question in $QUESTIONS). Run: scripts/run-plan.sh answer, then scripts/run-plan.sh execute" ;;
             esac
         fi
         w_now=$(wording_questions_count)
@@ -328,14 +601,35 @@ plan() {
     [ -n "${1:-}" ] || { echo "Usage: scripts/run-plan.sh plan \"<what to plan>\""; exit 1; }
     ensure_branch
     q=$(questions_sum)
+    before_q="$ARBITER_DIR/plan-r$PLAN_RETRIES-before.txt"
+    arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
+    brief_note=""
+    [ -f "$DESIGN_BRIEF" ] && brief_note=" Read phase design brief: $DESIGN_BRIEF."
     log "Planning: $1"
-    claude -p "Act as the Planner (AGENTS.md, $AUTOMATION_DOC section Planner$STACK_AUTO_NOTE). Plan: $1" \
+    claude -p "Act as the Planner (AGENTS.md, $AUTOMATION_DOC section Planner$STACK_AUTO_NOTE).${brief_note} Plan: $1" \
         --model "$PLANNER_MODEL" --permission-mode acceptEdits --allowedTools "$PLANNER_TOOLS" \
         --settings "$CLAUDE_AUTO_SETTINGS" \
         --output-format stream-json --verbose \
         > "$RUN_DIR/logs/plan.log" 2>&1 || die "Planner failed (usage limit?). See $RUN_DIR/logs/plan.log"
     verify_changed_paths planner_reviewer || die "Planner modified files outside planning/. Inspect git status."
     git add -A && git commit -q -m "Add plan: $1"
+    if [ "$(questions_sum)" != "$q" ]; then
+        triage_questions "plan-r$PLAN_RETRIES" "$before_q" ""
+        case "$TRIAGE_STATUS" in
+            resolved|answered)
+                if [ "$PLAN_RETRIES" -lt 1 ]; then
+                    PLAN_RETRIES=$((PLAN_RETRIES + 1))
+                    log "Plan questions resolved; re-running Planner with updated specs"
+                    plan "$1"
+                    return
+                fi
+                notify "Plan questions resolved" "Specs updated. Review planning/PLAN.md or re-run: scripts/run-plan.sh plan \"$1\""
+                return ;;
+            *)
+                notify "Plan has questions" "Run: scripts/run-plan.sh answer, then re-run: scripts/run-plan.sh plan \"$1\""
+                return ;;
+        esac
+    fi
     qf=$(qa_file)
     missing_spike_qa=""
     bad_deferred=""
@@ -361,8 +655,6 @@ plan() {
         notify "Plan incomplete" "Spike task(s) $(printf '%s' "$missing_spike_qa" | sed 's/ *$//') have no existing QA file. Add it ($QA_FORMAT_DOC), then run: scripts/run-plan.sh execute"
     elif [ -n "$bad_deferred" ]; then
         notify "Plan incomplete" "Deferred-test task(s) $(printf '%s' "$bad_deferred" | sed 's/ *$//') do not point to a pending Tester task. Fix the plan, then run: scripts/run-plan.sh execute"
-    elif [ "$(questions_sum)" != "$q" ]; then
-        notify "Plan has questions" "Read $QUESTIONS, answer in the design chat and update the spec, then re-run: scripts/run-plan.sh plan \"...\""
     elif [ "${AUTO_APPROVE_PLAN:-0}" = 1 ]; then
         execute
     else
@@ -403,7 +695,9 @@ execute() {
         summary="$left pending task(s) left."
         [ -n "$blocked_ids" ] && summary="$summary Blocked: $blocked_ids."
         [ -n "$failed_ids" ] && summary="$summary Failed: $failed_ids."
-        notify "Tasks skipped" "$summary Check $QUESTIONS and $RUN_DIR/run.log, then run: scripts/run-plan.sh execute"
+        next_hint="run: scripts/run-plan.sh execute"
+        [ -n "$blocked_ids" ] && next_hint="run: scripts/run-plan.sh answer, then scripts/run-plan.sh execute"
+        notify "Tasks skipped" "$summary Check $QUESTIONS and $RUN_DIR/run.log, then $next_hint"
     fi
 }
 
@@ -452,6 +746,9 @@ review() {
     if [ "$mode" != "--full" ] && { [ "$round" -gt 1 ] || [ "$qround" -gt 0 ]; } && [ -n "$prev_base" ]; then
         scope="Fix round ($AUTOMATION_DOC, Reviewer, Fix rounds). Base commit: $prev_base. Previous review: $prev_file."
     fi
+    q=$(questions_sum)
+    before_q="$ARBITER_DIR/review-$tag-before.txt"
+    arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
     claude -p "Act as the Reviewer ($AUTOMATION_DOC, Reviewer$STACK_AUTO_NOTE). $scope Review tag: $tag. Checks log: $check_log (passed). QA file: $(qa_file). Write the review to $out.$last" \
         --model "$REVIEWER_MODEL" --permission-mode acceptEdits --allowedTools "$REVIEWER_TOOLS" \
         --settings "$CLAUDE_AUTO_SETTINGS" \
@@ -478,7 +775,17 @@ review() {
               fi ;;
         fix)  if [ "$round" -le "$MAX_REVIEW_ROUNDS" ]; then log "Review asked for fixes"; execute
               else notify "Review failed" "Findings remain after $MAX_REVIEW_ROUNDS fix round(s). Read $out, resolve, then run: scripts/run-plan.sh execute"; fi ;;
-        *)    notify "Review needs decision" "Read $out and $QUESTIONS, resolve, then run: scripts/run-plan.sh execute (or review --redo)" ;;
+        *)    if [ "$(questions_sum)" != "$q" ]; then
+                  triage_questions "review-$tag" "$before_q" ""
+                  case "$TRIAGE_STATUS" in
+                      resolved|answered)
+                          notify "Review questions resolved" "Specs updated ($out). Run: scripts/run-plan.sh review --redo (or execute)" ;;
+                      *)
+                          notify "Review needs decision" "Read $out. Run: scripts/run-plan.sh answer, then scripts/run-plan.sh execute (or review --redo)" ;;
+                  esac
+              else
+                  notify "Review needs decision" "Read $out and $QUESTIONS, resolve, then run: scripts/run-plan.sh execute (or review --redo)"
+              fi ;;
     esac
 }
 
@@ -510,6 +817,8 @@ qa() {
     fi
     qround=$(( $(qa_round) + 1 ))
     q=$(questions_sum)
+    before_q="$ARBITER_DIR/qa-$qround-before.txt"
+    arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
     log "QA round $qround: failed use cases ${fails:-none}; comments on ${comments:-none}"
     claude -p "Act as the Planner (AGENTS.md, $AUTOMATION_DOC section Planner, QA failures$STACK_AUTO_NOTE). QA file: $file. Failed use cases: ${fails:-none}. Use cases with comments: ${comments:-none}. Add the next Results table as '## Results, round $((qround + 1))'." \
         --model "$PLANNER_MODEL" --permission-mode acceptEdits --allowedTools "$PLANNER_TOOLS" \
@@ -521,7 +830,19 @@ qa() {
     echo "$qround" > "$RUN_DIR/qa-round"
     echo 0 > "$RUN_DIR/review-round"   # the review after these fixes is a fix round (see review)
     if [ "$(questions_sum)" != "$q" ]; then
-        notify "QA fix tasks have questions" "QA round $qround: read $QUESTIONS, answer in the design chat, then run: scripts/run-plan.sh qa --resume"
+        triage_questions "qa-$qround" "$before_q" ""
+        case "$TRIAGE_STATUS" in
+            resolved|answered)
+                if [ "$QA_AUTO_RESUMED" -lt 1 ]; then
+                    QA_AUTO_RESUMED=$((QA_AUTO_RESUMED + 1))
+                    log "QA round $qround questions resolved; resuming QA planning"
+                    qa_resume
+                    return
+                fi
+                notify "QA questions resolved" "QA round $qround: specs updated. Run: scripts/run-plan.sh qa --resume" ;;
+            *)
+                notify "QA fix tasks have questions" "QA round $qround: run scripts/run-plan.sh answer, then scripts/run-plan.sh qa --resume" ;;
+        esac
     elif [ "${AUTO_APPROVE_PLAN:-0}" = 1 ]; then
         execute
     else
@@ -537,6 +858,8 @@ qa_resume() {
     [ "$qround" -gt 0 ] || die "No QA round to resume. Run: scripts/run-plan.sh qa"
     ensure_branch
     q=$(questions_sum)
+    before_q="$ARBITER_DIR/qa-$qround-resume-before.txt"
+    arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
     log "QA round $qround resumed after the design answers"
     claude -p "Act as the Planner (AGENTS.md, $AUTOMATION_DOC section Planner, QA failures, Resume$STACK_AUTO_NOTE). QA file: $file. Resume QA round $qround." \
         --model "$PLANNER_MODEL" --permission-mode acceptEdits --allowedTools "$PLANNER_TOOLS" \
@@ -546,11 +869,122 @@ qa_resume() {
     verify_changed_paths planner_reviewer || die "Planner modified files outside planning/. Inspect git status."
     git add -A && git commit -q -m "Add fix tasks after the answers to QA round $qround"
     if [ "$(questions_sum)" != "$q" ]; then
-        notify "QA fix tasks have questions" "QA round $qround: read $QUESTIONS, answer in the design chat, then run: scripts/run-plan.sh qa --resume"
+        triage_questions "qa-$qround-resume" "$before_q" ""
+        case "$TRIAGE_STATUS" in
+            resolved|answered)
+                notify "QA questions resolved" "QA round $qround: specs updated. Run: scripts/run-plan.sh qa --resume" ;;
+            *)
+                notify "QA fix tasks have questions" "QA round $qround: run scripts/run-plan.sh answer, then scripts/run-plan.sh qa --resume" ;;
+        esac
     elif [ "${AUTO_APPROVE_PLAN:-0}" = 1 ]; then
         execute
     else
         notify "Fix tasks ready" "QA round $qround: review $PENDING/ and the last Results table in $file, then run: scripts/run-plan.sh execute"
+    fi
+}
+
+# Resolves all open blocking questions (via Spec Arbiter) and accumulated wording notes.
+answer() {
+    [ -z "$(changed_paths)" ] || die "Working tree not clean. Commit or stash first."
+    [ -f "$QUESTIONS" ] || die "Missing $QUESTIONS."
+
+    blocking_count=$(arbiter_py list-questions "$QUESTIONS" --blocking | wc -l | tr -d ' ')
+    wording_count=$(wording_questions_count)
+
+    if [ "$blocking_count" = 0 ] && [ "$wording_count" = 0 ]; then
+        echo "No open questions in $QUESTIONS."
+        return 0
+    fi
+
+    if [ "$blocking_count" -gt 0 ]; then
+        log "Answering $blocking_count blocking question(s) in $QUESTIONS"
+        triage_questions "answer-$(date '+%H%M%S')" "" ""
+        if [ "$TRIAGE_STATUS" = "quit" ]; then
+            die "Stopped answering questions. Re-run: scripts/run-plan.sh answer"
+        fi
+    fi
+
+    wording_count=$(wording_questions_count)
+    if [ "$wording_count" -gt 0 ]; then
+        if ! has_tty; then
+            log "$wording_count wording-only spec note(s) remain in $QUESTIONS (run interactively to apply)."
+        else
+            printf '\n=== Wording-only spec notes (%s) ===\n\n' "$wording_count" > /dev/tty
+            arbiter_py print-wording "$QUESTIONS" > /dev/tty
+            while :; do
+                printf '  [a] apply all wording edits to docs/spec/   [c] copy for Design Chat   [d] discuss in Claude   [s] leave for later\n> ' > /dev/tty
+                read -r w_ans < /dev/tty || w_ans=s
+                case "$w_ans" in
+                    a|A)
+                        if [ ! -f "$CLAUDE_SPEC_SETTINGS" ]; then
+                            printf 'Missing %s — run: python3 %s/bin/sync.py\n' "$CLAUDE_SPEC_SETTINGS" "$HARNESS_REL_DIR" > /dev/tty
+                            continue
+                        fi
+                        w_tag="wording-$(date '+%H%M%S')"
+                        w_log="$RUN_DIR/logs/spec-apply-$w_tag.log"
+                        w_snap="$ARBITER_DIR/$w_tag.snap.json"
+                        arbiter_py snapshot-tree "$w_snap" --allow "docs/spec/**" --allow "planning/QUESTIONS.md"
+                        if claude -p "Act as the Spec Applier ($AUTOMATION_DOC, Spec Applier). Apply every 'Severity: wording' entry in $QUESTIONS to docs/spec/ (following ${HARNESS_REL_DIR}/core/docs/DOC-FORMAT.md) using each entry's Proposed wording, and remove the applied wording entries from $QUESTIONS. Leave any blocking questions untouched. Do not make any other edits." \
+                            --model "$ARBITER_MODEL" --permission-mode acceptEdits --allowedTools "Read,Grep,Glob,Write,Edit" \
+                            --settings "$CLAUDE_SPEC_SETTINGS" \
+                            --output-format stream-json --verbose \
+                            > "$w_log" 2>&1; then
+                            arbiter_py verify-tree "$w_snap" --allow "docs/spec/**" --allow "planning/QUESTIONS.md" || \
+                                die "Spec Applier modified forbidden path(s) outside docs/spec/ and $QUESTIONS. Inspect git status."
+                            commit_spec_changes "Apply spec wording notes"
+                            log "Applied wording-only spec notes"
+                            break
+                        else
+                            printf 'Spec Applier failed (see %s). Choose another option.\n' "$w_log" > /dev/tty
+                        fi
+                        ;;
+                    c|C)
+                        w_brief="$ARBITER_DIR/wording-chat-brief.md"
+                        arbiter_py build-chat-brief "$QUESTIONS" "" "$(current_base_commit)" --wording > "$w_brief"
+                        if copy_to_clipboard < "$w_brief"; then
+                            printf '\nCopied wording notes brief to clipboard (also saved to %s).\n' "$w_brief" > /dev/tty
+                        else
+                            printf '\n--- Copy this into your Design Chat ---\n' > /dev/tty
+                            cat "$w_brief" > /dev/tty
+                            printf '---------------------------------------\n' > /dev/tty
+                        fi
+                        printf 'Apply them in your Design Chat, then press Enter: ' > /dev/tty
+                        read -r _ < /dev/tty || true
+                        commit_spec_changes "Apply spec wording notes (design chat)"
+                        break
+                        ;;
+                    d|D)
+                        if [ ! -f "$CLAUDE_SPEC_SETTINGS" ]; then
+                            printf 'Missing %s — run: python3 %s/bin/sync.py\n' "$CLAUDE_SPEC_SETTINGS" "$HARNESS_REL_DIR" > /dev/tty
+                            continue
+                        fi
+                        w_snap="$ARBITER_DIR/wording-discuss.snap.json"
+                        arbiter_py snapshot-tree "$w_snap" --allow "docs/spec/**" --allow "planning/QUESTIONS.md"
+                        claude --model "$ARBITER_MODEL" --settings "$CLAUDE_SPEC_SETTINGS" \
+                            "Let's review and apply the 'Severity: wording' notes in $QUESTIONS to docs/spec/ (following ${HARNESS_REL_DIR}/core/docs/DOC-FORMAT.md), then remove the applied entries from $QUESTIONS." \
+                            < /dev/tty > /dev/tty 2>&1 || true
+                        if ! arbiter_py verify-tree "$w_snap" --allow "docs/spec/**" --allow "planning/QUESTIONS.md"; then
+                            printf 'Warning: files outside docs/spec/ and %s changed during discussion. Inspect git status.\n' "$QUESTIONS" > /dev/tty
+                        fi
+                        commit_spec_changes "Apply spec wording notes (inline design)"
+                        break
+                        ;;
+                    s|S)
+                        log "Left wording-only spec notes for later"
+                        break
+                        ;;
+                esac
+            done
+        fi
+    fi
+
+    rem_b=$(arbiter_py list-questions "$QUESTIONS" --blocking | wc -l | tr -d ' ')
+    rem_w=$(wording_questions_count)
+    left=$(ls "$PENDING"/*.md 2>/dev/null | wc -l | tr -d ' ')
+    echo ""
+    echo "Remaining in $QUESTIONS: $rem_b blocking, $rem_w wording."
+    if [ "$rem_b" = 0 ] && [ "$left" -gt 0 ]; then
+        echo "Next: scripts/run-plan.sh execute"
     fi
 }
 
@@ -559,5 +993,6 @@ case "${1:-}" in
     execute) execute ;;
     review)  shift; review "${1:-}" ;;
     qa)      if [ "${2:-}" = "--resume" ]; then qa_resume; else qa; fi ;;
+    answer)  answer ;;
     *)       sed -n '2,17p' "$0"; exit 1 ;;
 esac

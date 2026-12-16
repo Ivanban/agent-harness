@@ -6,7 +6,7 @@ Usage:
 
 Writes (or with --check, verifies up-to-date):
     - AGENTS.md, CLAUDE.md
-    - .claude/settings.json, .claude/automation-settings.json
+    - .claude/settings.json, .claude/automation-settings.json, .claude/spec-editor-settings.json
     - .mcp.json (when MCP servers are configured)
     - opencode.json, .opencode/agents/executor.md, .opencode/agents/tester.md
     - scripts/{run-plan.sh,check.sh,follow-log.sh,clean-run.sh} wrappers
@@ -60,6 +60,7 @@ def render_claude_settings(cfg: dict[str, Any], hc: Any) -> str:
             ".claude/settings.json",
             ".claude/settings.local.json",
             ".claude/automation-settings.json",
+            ".claude/spec-editor-settings.json",
             "opencode.json",
             ".opencode/agents/**",
             ".mcp.json",
@@ -128,6 +129,52 @@ def render_claude_automation_settings(cfg: dict[str, Any], hc: Any) -> str:
     return json.dumps(doc, indent=2) + "\n"
 
 
+def render_claude_spec_editor_settings(cfg: dict[str, Any], hc: Any) -> str:
+    deny_paths = hc.dedupe(
+        [
+            "docs/design/**",
+        ]
+        + cfg["sourcePaths"]
+        + cfg["testPaths"]
+        + [
+            "planning/tasks/**",
+            "planning/PLAN.md",
+            "planning/reviews/**",
+            "planning/qa/**",
+            "planning/run/**",
+            ".agents/skills/**",
+            ".harness/**",
+            "harness.json",
+            "scripts/**",
+        ]
+        + cfg["protectedPaths"]
+        + [
+            ".claude/**",
+            "opencode.json",
+            ".opencode/**",
+            ".mcp.json",
+            "AGENTS.md",
+            "CLAUDE.md",
+        ]
+    )
+
+    deny: list[str] = []
+    for p in deny_paths:
+        cp = to_claude_path(p)
+        deny.append(f"Edit({cp})")
+        deny.append(f"Write({cp})")
+    deny.append("Bash(*)")
+
+    doc: dict[str, Any] = {
+        "permissions": {
+            "deny": deny,
+        }
+    }
+    if cfg["mcpServers"]:
+        doc["enabledMcpjsonServers"] = sorted(cfg["mcpServers"].keys())
+    return json.dumps(doc, indent=2) + "\n"
+
+
 def render_mcp_json(cfg: dict[str, Any]) -> str | None:
     servers: dict[str, Any] = {}
     for name in sorted(cfg["mcpServers"].keys()):
@@ -165,6 +212,7 @@ def render_opencode_json(cfg: dict[str, Any], hc: Any) -> str:
             ".claude/settings.json",
             ".claude/settings.local.json",
             ".claude/automation-settings.json",
+            ".claude/spec-editor-settings.json",
             "opencode.json",
             ".opencode/agents/**",
             ".mcp.json",
@@ -395,6 +443,14 @@ def main(argv: list[str]) -> int:
     sync_file(
         project_root / ".claude" / "automation-settings.json",
         render_claude_automation_settings(cfg, hc),
+        False,
+        check_only,
+        drifted,
+        project_root,
+    )
+    sync_file(
+        project_root / ".claude" / "spec-editor-settings.json",
+        render_claude_spec_editor_settings(cfg, hc),
         False,
         check_only,
         drifted,

@@ -1,6 +1,6 @@
 # Open questions
 
-Spec problems and design gaps found during planning, implementation, or review. Answer `blocking` entries before continuing; batch-apply `wording` entries in the design chat (often before merge). Remove each entry once `docs/spec/` is updated.
+Spec problems and design gaps found during planning, implementation, or review. Blocking entries are triaged automatically by the Spec Arbiter and resolved inline (or in batch with `scripts/run-plan.sh answer`); apply accumulated `wording` entries with `scripts/run-plan.sh answer` before merge. Remove each entry once `docs/spec/` is updated.
 
 Format:
 

@@ -26,12 +26,14 @@ A reusable, spec-driven multi-agent development harness for building software wi
 
 | Role | Default runner | Does | Never does |
 |---|---|---|---|
-| **Designer** | Developer + strong model in chat | Makes design decisions, writes `docs/spec/` and `docs/design/` | Writes production code |
-| **Planner** | Claude Code (`PLANNER_MODEL`) | Reads specs, writes tasks (`planning/tasks/pending/`), `planning/PLAN.md`, and QA file | Edits code or specs, runs shell commands |
+| **Designer** | Developer + strong model in chat | Makes design decisions, writes `docs/spec/`, `docs/design/`, and optional `planning/run/design-brief.md` | Writes production code |
+| **Planner** | Claude Code (`PLANNER_MODEL`) | Reads specs (and `planning/run/design-brief.md`), writes tasks (`planning/tasks/pending/`), `planning/PLAN.md`, and QA file | Edits code or specs, runs shell commands |
 | **Executor** | OpenCode (`EXECUTOR_MODEL`) | Implements one task in a fresh session, runs `scripts/build.sh`, writes `## Handover` | Commits, edits specs/harness, runs the app |
 | **Tester** | OpenCode (`TESTER_MODEL`, separate session) | Writes & runs unit tests strictly from spec worked examples and public signatures | Edits production code, alters expected values to match buggy code |
 | **Reviewer** | Claude Code (`REVIEWER_MODEL`, stronger than Executor) | Audits every task against specs, runs stack preview checks, disposes handover risks, checks QA coverage | Edits production code or specs, runs the app |
-| **Verifier** | Developer | Runs the QA file in the target environment, triages findings, merges | — |
+| **Spec Arbiter** | Claude Code (`REVIEWER_MODEL`, read-only) | Triages blocking questions: auto-resolves false blockers from existing specs/brief, or drafts A/B/C options + exact spec patches | Edits any file, makes product decisions |
+| **Spec Applier** | Claude Code (`REVIEWER_MODEL`, locked to `docs/spec/` + `QUESTIONS.md`) | Applies developer-approved options (`[1..N]`) or wording batches (`scripts/run-plan.sh answer`) to `docs/spec/` | Edits code, tests, tasks, or invents unapproved changes |
+| **Verifier** | Developer | Approves design options, runs the QA file in the target environment, triages findings, merges | — |
 
 The workflow is tool-agnostic: models and limits live in each project's `scripts/automation.env`.
 
@@ -51,20 +53,22 @@ agent-harness/
 │   ├── init.sh                # Non-destructively bootstraps a new or in-progress project
 │   ├── sync.py                # Renders agent configs, permissions, and script wrappers from harness.json + stack.json
 │   ├── doctor.py              # Checks CLI tools, installed skills, MCP servers, and stack setup
-│   └── harness-config.py      # Merges stack.json + harness.json and enforces role path boundaries
+│   ├── harness-config.py      # Merges stack.json + harness.json and enforces role path boundaries
+│   ├── arbiter.py             # Parses Spec Arbiter verdicts/options, QUESTIONS.md, and tree-boundary guards
+│   └── qa-results.py          # Parses active-round Results tables from QA files
 ├── core/
 │   ├── AGENTS.md              # Universal coding-agent instructions (synced to project root)
 │   ├── CLAUDE.md              # @AGENTS.md (synced to project root)
 │   ├── docs/
-│   │   ├── AUTOMATION.md      # Universal Planner / Executor / Tester / Reviewer rules
+│   │   ├── AUTOMATION.md      # Universal Planner / Executor / Tester / Reviewer / Spec Arbiter rules
 │   │   ├── DOC-FORMAT.md      # Spec and Markdown documentation conventions
 │   │   ├── TASK-FORMAT.md     # Task file format and Verification types
 │   │   └── QA-FORMAT.md       # Manual QA file format and fix-round rules
 │   ├── scripts/
-│   │   ├── run-plan.sh        # Orchestrator: plan | execute | review | qa | qa --resume
+│   │   ├── run-plan.sh        # Orchestrator: plan | execute | review | qa | qa --resume | answer
 │   │   ├── check.sh           # Sync drift check + 4,000-token context budget + build.sh + test.sh
 │   │   ├── follow-log.sh      # Live-formats Claude Code stream-json logs (requires jq)
-│   │   └── clean-run.sh       # Archives run.log and cleans transient logs after merge
+│   │   └── clean-run.sh       # Archives run.log and cleans transient logs/arbiter/design-brief after merge
 │   └── templates/
 │       ├── QUESTIONS.md       # Starter open-questions log
 │       └── automation.env     # Starter model & tool config
@@ -91,7 +95,7 @@ Why a submodule at `.harness/`?
 - **Readable inside agent sandboxes:** Because `.harness/` lives inside the project workspace, Claude Code, OpenCode, and IDE agents can read `.harness/core/docs/*` and `.harness/stacks/*` without escaping the workspace sandbox.
 - **One manifest (`harness.json`) drives everything:** `python3 .harness/bin/sync.py` merges `stacks/<name>/stack.json` defaults with the project's `harness.json` and generates all tool-specific config files automatically:
   - `AGENTS.md` and `CLAUDE.md`
-  - `.claude/settings.json` and `.claude/automation-settings.json`
+  - `.claude/settings.json`, `.claude/automation-settings.json`, and `.claude/spec-editor-settings.json`
   - `.mcp.json` (when MCP servers are configured)
   - `opencode.json`, `.opencode/agents/executor.md`, and `.opencode/agents/tester.md`
   - Thin executable wrappers in `scripts/{run-plan.sh,check.sh,follow-log.sh,clean-run.sh}`
@@ -153,7 +157,7 @@ git submodule update --init --recursive
 ## Day-to-day workflow inside a project
 
 ### 1. Design
-Write or update the feature spec in `docs/spec/` following `.harness/core/docs/DOC-FORMAT.md` (metadata block, numbered rule IDs that never change, worked examples, out of scope). Commit spec changes on `main`.
+Write or update the feature spec in `docs/spec/` following `.harness/core/docs/DOC-FORMAT.md` (metadata block, numbered rule IDs that never change, worked examples, out of scope). Commit spec changes on `main`. Optionally have your design chat write a 10–20 line phase summary (key tradeoffs, rejected alternatives, deliberate deferrals) to `planning/run/design-brief.md` (gitignored, auto-cleaned after merge) so the Planner and Spec Arbiter inherit the "why" without bloating `docs/spec/DECISIONS.md`.
 
 ### 2. Plan
 ```sh
@@ -161,7 +165,7 @@ scripts/run-plan.sh plan "<phase>: <specs, rule IDs, out of scope>"
 # Follow live in another terminal:
 scripts/follow-log.sh planning/run/logs/plan.log
 ```
-Review `planning/PLAN.md`, `planning/tasks/pending/`, and the generated QA file. Resolve any `Severity: blocking` items in `planning/QUESTIONS.md` before executing.
+Review `planning/PLAN.md`, `planning/tasks/pending/`, and the generated QA file. If the Planner raises blocking questions, the Spec Arbiter triages them automatically (resolving false blockers from existing specs or offering `[1..N]` / `[c]` Design Chat / `[d]` inline Claude).
 
 ### 3. Execute & Review
 ```sh
@@ -170,8 +174,12 @@ scripts/run-plan.sh execute
 - Runs every pending task in dependency order (Executor or Tester per task).
 - Runs `scripts/check.sh` and verifies role path boundaries after each attempt.
 - Commits each passing task and moves it to `planning/tasks/done/`.
+- Automatically runs the Spec Arbiter on any blocking question: false blockers resolve from existing specs and retry silently; real product decisions prompt `[1..N]` (apply option & resume), `[c]` (copy synced brief for your Design Chat), `[d]` (inline Claude), `[s]` (park & continue independent tasks), or `[q]` (stop).
 - Automatically runs the final code review when no pending tasks remain (re-run manually with `scripts/run-plan.sh review [--redo|--full]`).
-- Stops and notifies you only on: blocking questions, exhausted retries/crashes, spike gates, QA ready, or merge ready.
+- Resolve any parked blocking questions or accumulated `wording`-only spec notes in one sweep with:
+  ```sh
+  scripts/run-plan.sh answer
+  ```
 
 ### 4. Manual QA & fix rounds
 1. Test the build using the plan's QA file (`planning/qa/<N>-<topic>.md`) and fill in its last Results table (`Pass`, `Fail`, `Accepted`, `N/A`). Do not commit yet.
@@ -257,7 +265,8 @@ Review the harness after every major feature (or every ~10 tasks):
 1. Run `scripts/check.sh` and check the context size line (keep total base + stack + project rules under 4,000 tokens).
 2. Read the `## Handover` sections of recently completed tasks. Turn recurring mistakes or **Risks** into automated checks/linters first; add a prose rule only when a check cannot express it.
 3. Delete rules that a linter now enforces or that no task needed.
-4. Keep stack skills up to date (for iOS: run `scripts/update-skills.sh` after Xcode updates).
+4. Prune superseded entries in `docs/spec/DECISIONS.md` (or split per-spec under `docs/spec/decisions/` if it grows large).
+5. Keep stack skills up to date (for iOS: run `scripts/update-skills.sh` after Xcode updates).
 
 ---
 

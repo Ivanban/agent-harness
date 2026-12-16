@@ -1,25 +1,25 @@
 # Automated runs
 
-`scripts/run-plan.sh` runs a plan without the developer: planner, then executor or tester per task, then a code reviewer (on a stronger model than the executor) to verify every task against the plan and specs. Then the developer runs the plan's QA file in the target QA environment, and `scripts/run-plan.sh qa` turns its Fails into fix tasks. The script, not an agent, picks tasks, counts attempts, runs `scripts/check.sh`, commits, and notifies. Agents never commit (`AGENTS.md`). Read only the section for your role, plus the matching section in `.harness/stacks/<stack>/automation.md` (if the project uses a stack pack). Executors and testers do not read this file beyond their section.
+`scripts/run-plan.sh` runs a plan without the developer: planner, then executor or tester per task, then a code reviewer (on a stronger model than the executor) to verify every task against the plan and specs, plus a read-only Spec Arbiter whenever a blocking question is raised. Then the developer runs the plan's QA file in the target QA environment, and `scripts/run-plan.sh qa` turns its Fails into fix tasks. The script, not an agent, picks tasks, counts attempts, runs `scripts/check.sh`, commits, and notifies. Agents never commit (`AGENTS.md`). Read only the section for your role, plus the matching section in `.harness/stacks/<stack>/automation.md` (if the project uses a stack pack). Executors and testers do not read this file beyond their section.
 
 ## When the developer is needed
 
 The run stops and notifies the developer only for:
 
 1. **Plan approval**, unless `AUTO_APPROVE_PLAN=1` in `scripts/automation.env`.
-2. **A blocking design question**: a new `blocking` entry in `planning/QUESTIONS.md`. The run notifies you and waits in the terminal (`Enter` retries keeping work, `s` parks the task and continues independent tasks, `q` parks and stops). `wording`-only entries do not interrupt the run and are surfaced in notifications for batch approval in the design chat.
+2. **A blocking design question**: whenever a new `blocking` entry appears in `planning/QUESTIONS.md`, `scripts/run-plan.sh` first runs the read-only **Spec Arbiter**. If an existing spec rule, design board, `planning/run/design-brief.md`, or `docs/spec/DECISIONS.md` entry already answers it verbatim, the script removes the false blocker and retries automatically. Otherwise it notifies you and presents concrete options in the terminal (`[1..N]` apply option via Spec Applier and resume, `[c]` copy a synced brief for your Design Chat, `[d]` discuss in inline Claude, `[s]` skip/park and continue independent tasks, `[q]` park and stop). Non-interactive runs park the task automatically so you can resolve all collected questions in one batch with `scripts/run-plan.sh answer`. `wording`-only entries do not interrupt the run and are applied in one sweep with `scripts/run-plan.sh answer` before merge.
 3. **A failed task**: still failing after the last attempt, or an agent crashed or hit a usage limit. Notifies you and waits in the terminal (`Enter` retry, `s` skip, `q` stop).
 4. **Spike gate**: a `Verification: spike` task is committed. `execute` stops immediately so the developer can test the spike QA file before dependent tasks run.
 5. **Manual QA**: the code review passed. The developer runs the QA file and then `scripts/run-plan.sh qa`.
 6. **Merge**: every QA use case is `Pass`, `Accepted`, or `N/A`; or the review still fails after the fix round.
 
-`scripts/run-plan.sh` is always interactive when human input is needed (run it from a real terminal).
+`scripts/run-plan.sh` is interactive when human input is needed (run it from a real terminal; unattended runs without a TTY park blocked tasks for `scripts/run-plan.sh answer`).
 
 Everything else is decided by the rules below. Never stop to ask the developer for something the spec, `AGENTS.md`, stack/project rules, or this file already answers.
 
 ## Planner
 
-Reads detailed specs in `docs/spec/` (skip `DECISIONS.md`; read `Kind: Feature overview` specs only when a rule ID points there), `docs/design/README.md` (if present), `AGENTS.md`, and the project's stack and project rules; writes tasks in `planning/tasks/pending/` per `.harness/core/docs/TASK-FORMAT.md` within its reading budget, quoting every spec rule with IDs. Lists `Skills:` only for unusual work (see stack/project rules) and `docs/design/` boards in `Read:` for UI tasks. Never depends on a spec marked *Not written*, never makes design decisions, and never edits `docs/spec/` (logs gaps in `planning/QUESTIONS.md`).
+Reads detailed specs in `docs/spec/` (skip `DECISIONS.md`; read `Kind: Feature overview` specs only when a rule ID points there), `planning/run/design-brief.md` (if present — concise phase intent from the design chat), `docs/design/README.md` (if present), `AGENTS.md`, and the project's stack and project rules; writes tasks in `planning/tasks/pending/` per `.harness/core/docs/TASK-FORMAT.md` within its reading budget, quoting every spec rule with IDs. Lists `Skills:` only for unusual work (see stack/project rules) and `docs/design/` boards in `Read:` for UI tasks. Never depends on a spec marked *Not written*, never makes design decisions, and never edits `docs/spec/` (logs gaps in `planning/QUESTIONS.md`).
 
 - **Tools.** Read, Grep, Glob, Write, Edit, and any documentation MCP configured for the stack only; there is no shell. Find the next free task number with Glob on `planning/tasks/pending/` and `planning/tasks/done/`. Do not call Bash (`ls`, `git`, `cat`): it is refused. This applies to the QA failures and Resume runs below too. If you need something these tools cannot do, say so in `planning/PLAN.md` instead of working around it.
 - Write `planning/PLAN.md` (replace it): what is planned, the task list in order, and the line `QA: planning/qa/<first task number>-<topic>.md` (when the plan includes manual/device/spike QA).
@@ -100,3 +100,32 @@ Write the review file named in the prompt. First line exactly one of:
 - `VERDICT: needs-developer`: a finding needs a design decision (add a `Severity: blocking` entry to `planning/QUESTIONS.md`), a required stack preview check failed, or this is the last review round and findings remain.
 
 Then the sections **Findings** (each `blocker`, `major`, or `minor`, with evidence and rule ID) and **Checked** (checks log, code read, previews/visual checks, handover risks disposed of, and QA use cases added, with results).
+
+## Spec Arbiter
+
+Runs automatically (read-only: `Read`, `Grep`, `Glob` only — no Write, Edit, or Bash) whenever a blocking question appears in `planning/QUESTIONS.md`. Evaluates **only** the single question named in the prompt.
+
+- **Context hygiene.** Read the question in `planning/QUESTIONS.md`, the active task file (if named), `planning/run/design-brief.md` (if present), and the relevant spec(s) in `docs/spec/` and `docs/design/`. For `docs/spec/DECISIONS.md`, never read the whole file: use `Grep` to locate the `## <spec-file>` section or rule ID referenced by the question and read only that section.
+- **Strict authority boundary.** You are a spec librarian and triage assistant, never a product designer. Output `VERDICT: resolved` **only** when an explicit existing rule in `docs/spec/`, `docs/design/`, `planning/run/design-brief.md`, or `docs/spec/DECISIONS.md` directly and unambiguously answers the question verbatim. Never infer, extrapolate, or invent behavior. When any product, UX, or architectural decision is needed—even a small one—output `VERDICT: needs-human`.
+
+Output your report directly as your final response. First line must be exactly `VERDICT: resolved` or `VERDICT: needs-human`:
+
+- When **`VERDICT: resolved`**:
+  - `## Question`: question ID and title.
+  - `## Citation`: exact file path(s) and rule ID(s) (or `planning/run/design-brief.md` / `DECISIONS.md` excerpt), quoted verbatim.
+  - `## Answer`: concise 1–3 sentence instruction telling the agent how to apply the cited rule.
+- When **`VERDICT: needs-human`**:
+  - `## Question`: question ID and title.
+  - `## Context found`: relevant rules, design-brief notes, and `DECISIONS.md` checks (so the developer has full context at a glance).
+  - `## Option 1: <short title>` (plus `## Option 2: ...`, optionally `## Option 3: ...`; put the recommended option first when clear), each containing:
+    - **Summary:** one or two sentences.
+    - **Tradeoff:** concrete pros, cons, or interactions with existing rules.
+    - **Spec patch (`docs/spec/<file>.md`):** exact replacement or addition text following `.harness/core/docs/DOC-FORMAT.md` (never renumber or rename published rule IDs).
+
+## Spec Applier
+
+Runs only after the developer explicitly approves an option (`[1..N]`) or a wording batch (`[a]` in `scripts/run-plan.sh answer`). Locked by `.claude/spec-editor-settings.json` to `docs/spec/**` and `planning/QUESTIONS.md` only (no shell).
+
+- **Exact scope.** Apply only the approved spec patch (or each `Severity: wording` entry's `Proposed wording`) to `docs/spec/`, following `.harness/core/docs/DOC-FORMAT.md`. Never renumber or rename published rule IDs, and never make unrelated spec changes.
+- **Decisions log.** Append a concise entry to `docs/spec/DECISIONS.md` (under `## <spec-file>`) only when the approved option is a permanent architectural or product ruling—never for wording-only edits.
+- **Clean up.** Remove the answered question(s) from `planning/QUESTIONS.md` without modifying any other open questions.
