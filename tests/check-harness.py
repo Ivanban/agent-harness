@@ -102,6 +102,10 @@ def test_stack_none_isolation() -> None:
 
         run(["python3", str(tmp / ".harness" / "bin" / "sync.py"), "--check"], cwd=tmp)
 
+        tester_md = (tmp / ".opencode" / "agents" / "tester.md").read_text(encoding="utf-8")
+        assert "Verification: unit" in tester_md and "never function bodies" in tester_md, tester_md
+        assert "Verification: ui-test" in tester_md and "view/UI files" in tester_md, tester_md
+
         spec_settings = json.loads((tmp / ".claude" / "spec-editor-settings.json").read_text(encoding="utf-8"))
         denies = spec_settings["permissions"]["deny"]
         assert denies == ["Bash(*)"], denies

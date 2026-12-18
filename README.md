@@ -15,7 +15,7 @@ A reusable, spec-driven multi-agent development harness for building software wi
      └─► Planner agent breaks specs into small tasks in planning/tasks/pending/ + a QA file
 3. Execute (scripts/run-plan.sh execute)
      ├─► Executor agent implements one task per fresh session → scripts/check.sh → auto-commit
-     ├─► Tester agent writes spec-derived tests in a separate session (never reads implementation bodies)
+     ├─► Tester agent writes spec-derived tests in a separate session (unit: public declarations only; UI: view structure/identifiers only)
      └─► Reviewer agent audits every commit against specs, runs visual/preview checks → pass | fix | needs-developer
 4. Manual QA (Human + scripts/run-plan.sh qa)
      └─► Human runs the QA file, fills Pass/Fail/Comments → script turns Fails & comments into fix tasks
@@ -29,7 +29,7 @@ A reusable, spec-driven multi-agent development harness for building software wi
 | **Designer** | Developer + strong model in chat | Makes design decisions, writes `docs/spec/`, `docs/design/`, and optional `planning/run/design-brief.md` | Writes production code |
 | **Planner** | Claude Code (`PLANNER_MODEL`) | Reads specs (and `planning/run/design-brief.md`), writes tasks (`planning/tasks/pending/`), `planning/PLAN.md`, and QA file | Edits code or specs, runs shell commands |
 | **Executor** | OpenCode (`EXECUTOR_MODEL`) | Implements one task in a fresh session, runs `scripts/build.sh`, writes `## Handover` | Commits, edits specs/harness, runs the app |
-| **Tester** | OpenCode (`TESTER_MODEL`, separate session) | Writes & runs unit tests strictly from spec worked examples and public signatures | Edits production code, alters expected values to match buggy code |
+| **Tester** | OpenCode (`TESTER_MODEL`, separate session) | Writes & runs unit and UI tests strictly from spec rules and worked examples (public signatures for unit tests; view structure/identifiers for UI tests) | Edits production code, alters expected values to match buggy code |
 | **Reviewer** | Claude Code (`REVIEWER_MODEL`, stronger than Executor) | Audits every task against specs, runs stack preview checks, disposes handover risks, checks QA coverage | Edits production code or specs, runs the app |
 | **Spec Arbiter** | Claude Code (`REVIEWER_MODEL`, read-only) | Triages blocking questions: auto-resolves false blockers from existing specs/brief, or drafts A/B/C options + exact spec patches | Edits any file, makes product decisions |
 | **Spec Applier** | Claude Code (`REVIEWER_MODEL`, locked to `docs/spec/` + `QUESTIONS.md`) | Applies developer-approved options (`[1..N]`) or wording batches (`scripts/run-plan.sh answer`) to `docs/spec/` | Edits code, tests, tasks, or invents unapproved changes |
