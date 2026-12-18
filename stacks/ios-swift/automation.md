@@ -11,12 +11,13 @@ Stack-specific additions to `.harness/core/docs/AUTOMATION.md` for `ios-swift` p
 
 ## Executor and Tester
 
-- **Tester defect marking:** Mark failing code defects with Swift Testing's `withKnownIssue` + the spec rule ID (never alter expected values to match buggy code).
-- **Tester handover:** Include the iOS Simulator name reported by `scripts/test.sh`.
+- **Tester defect marking:** Mark failing code defects with `withKnownIssue` (unit tests) or `XCTExpectFailure` (UI tests) + the spec rule ID (never alter expected values to match buggy code).
+- **Tester handover:** Include the iOS Simulator name reported by `scripts/test.sh` or `scripts/ui-test.sh`.
 - **Executor `To verify`:** Name only the `#Preview`s that show this task's change and what each must show (following any locale/text-size rules in `docs/ios-rules.md`).
 
 ## Reviewer
 
 - **Tools:** The Xcode plugin's `RenderPreview` renders SwiftUI previews; Sosumi MCP verifies doubtful Apple APIs. Never write that you cannot render previews without having called `RenderPreview`, and quote its error in **Checked** if it fails.
 - **Previews (step 3):** For every `Verification: preview` task, you must call `RenderPreview` on the previews its handover names (in every locale required by `docs/ios-rules.md`), and compare the rendered images with its acceptance criteria, the quoted rules, and its design board. Skipping a preview without calling `RenderPreview` disqualifies `VERDICT: pass`, and so does a failed render: if a render fails, write `VERDICT: needs-developer` and quote the exact error in **Checked**.
-- **Known issues (step 4):** Inspect every `withKnownIssue` added in the commit range; each one represents a code defect.
+- **UI tests (step 1):** When `scripts/ui-test.sh` ran for the review, verify its log in **Checked** alongside `scripts/check.sh`; any failure disqualifies `VERDICT: pass`.
+- **Known issues (step 4):** Inspect every `withKnownIssue` / `XCTExpectFailure` added in the commit range (unit and UI tests); each one represents a code defect.

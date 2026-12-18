@@ -590,6 +590,14 @@ run_task() {
             feedback=" Attempt $attempt failed $check_cmd: read $check_log and fix every error."
             continue
         fi
+        if grep -qE '^Verification:[[:space:]]*ui-test([[:space:]]|$|\()' "$f" && [ -x scripts/ui-test.sh ]; then
+            log "Task $id attempt $attempt: running scripts/ui-test.sh"
+            if ! scripts/ui-test.sh >> "$check_log" 2>&1; then
+                log "Task $id attempt $attempt: UI tests failed"
+                feedback=" Attempt $attempt failed scripts/ui-test.sh: read $check_log and fix every error."
+                continue
+            fi
+        fi
         log "Task $id attempt $attempt: checks passed"
         commit_task "$f" "$id" "$title"; return
     done
@@ -738,6 +746,17 @@ review() {
     # The checks are scripted: run them here, not in the reviewer.
     check_log="$RUN_DIR/logs/review-check-$tag.log"
     scripts/check.sh > "$check_log" 2>&1 || die "scripts/check.sh failed before review $tag. See $check_log"
+    ui_test_note=""
+    if [ -x scripts/ui-test.sh ]; then
+        ui_test_log="$RUN_DIR/logs/review-ui-test-$tag.log"
+        log "Review round $tag: running scripts/ui-test.sh"
+        if scripts/ui-test.sh > "$ui_test_log" 2>&1; then
+            ui_test_note=" UI tests log: $ui_test_log (passed)."
+        else
+            log "Review round $tag: scripts/ui-test.sh failed (see $ui_test_log); passing failure log to Reviewer"
+            ui_test_note=" UI tests log: $ui_test_log (FAILED — inspect every failure, diagnose app vs test bug, and issue VERDICT: fix or VERDICT: needs-developer)."
+        fi
+    fi
     last=""; [ "$round" -gt "$MAX_REVIEW_ROUNDS" ] && last=" This is the last review round."
     # Round 1 reviews the whole run; later rounds, and every review after a QA round, review only the fix tasks.
     scope="Base commit: $(cat "$BASE_FILE")."
@@ -747,7 +766,7 @@ review() {
     q=$(questions_sum)
     before_q="$ARBITER_DIR/review-$tag-before.txt"
     arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
-    claude -p "Act as the Reviewer ($AUTOMATION_DOC, Reviewer$STACK_AUTO_NOTE). $scope Review tag: $tag. Checks log: $check_log (passed). QA file: $(qa_file). Write the review to $out.$last" \
+    claude -p "Act as the Reviewer ($AUTOMATION_DOC, Reviewer$STACK_AUTO_NOTE). $scope Review tag: $tag. Checks log: $check_log (passed).${ui_test_note} QA file: $(qa_file). Write the review to $out.$last" \
         --model "$REVIEWER_MODEL" --permission-mode acceptEdits --allowedTools "$REVIEWER_TOOLS" \
         --settings "$CLAUDE_AUTO_SETTINGS" \
         --output-format stream-json --verbose \

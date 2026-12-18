@@ -7,6 +7,7 @@ Used by the planner to write task files in `planning/tasks/pending/`. Executors 
 `Verification:` says how the task is checked:
 - `unit`: pure logic, tested by a separate tester task written from the spec.
 - `unit (tests: <tester-id>)`: when an executor task intentionally changes existing tested behavior or public APIs (breaking old test assertions until its paired tester task updates them). `scripts/run-plan.sh` runs `scripts/check.sh --build-only` on the executor task and runs the full test suite on the paired tester task next.
+- `ui-test`: end-to-end UI flow tested by a separate Tester task (`scripts/ui-test.sh`) and executed automatically as part of the review gate.
 - `preview`: UI/visual output checked by the stack's preview/visual tool (if configured in `.harness/stacks/<stack>/automation.md`).
 - `device` or `manual`: behavior only visible in the running app/service/browser; covered by a use case in the plan's QA file (`.harness/core/docs/QA-FORMAT.md`), which the developer runs manually.
 - `spike (<qa-file>)`: exploratory spike validating platform or integration assumptions before dependent tasks run; `scripts/run-plan.sh execute` commits the spike and stops immediately until the developer validates it and re-runs `execute`.
@@ -19,7 +20,7 @@ Role: Tester                     <- only for test tasks; omitted means Executor
 Read: a.md (R4, R7), b.md (A5)   <- rule IDs only; fallback for the Rules section
 Skills: <skill-name> (<ref.md>)  <- optional; omit unless unusual work
 Depends on: 00M
-Verification: unit               <- unit | unit (tests: 00M) | preview | device | manual | spike (<qa-file>) | build-only
+Verification: unit               <- unit | unit (tests: 00M) | ui-test | preview | device | manual | spike (<qa-file>) | build-only
 
 ## Goal
 One or two sentences.

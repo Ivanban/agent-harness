@@ -327,7 +327,7 @@ def render_opencode_tester(cfg: dict[str, Any]) -> str:
             "Tester rules:",
             "- Derive expected values only from the spec (worked examples and quoted rules). Read public declarations and doc comments only, never function bodies.",
             "- Edit only test paths listed in `Files`.",
-            "- Run `scripts/test.sh`. Never alter expected values to match buggy code: mark failing code defects using the stack's known-issue mechanism + the spec rule ID and report them in the handover. For spec bugs, log them in `planning/QUESTIONS.md` (`AGENTS.md`, Specs are truth).",
+            "- Run `scripts/test.sh` for unit test tasks, or `scripts/ui-test.sh` for UI test tasks (`Verification: ui-test`). Never alter expected values to match buggy code: mark failing code defects using the stack's known-issue mechanism + the spec rule ID and report them in the handover. For spec bugs, log them in `planning/QUESTIONS.md` (`AGENTS.md`, Specs are truth).",
             "- Hand over: test environment (OS/runtime/device), test count, passed, failed, and per failure the spec rule/example, expected, and actual values.",
             "",
         ]

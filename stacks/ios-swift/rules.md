@@ -4,7 +4,7 @@ Reusable stack rules for Swift 6 and SwiftUI iOS projects. Read alongside `AGENT
 
 ## Swift and platform rules (beyond tooling)
 
-- **Testing:** Use Swift Testing (`import Testing`), never `XCTest`. Mark failing code defects with `withKnownIssue` + the spec rule ID. Name the simulator used in the handover.
+- **Testing:** Unit tests use Swift Testing (`import Testing`), never `XCTest` (mark code defects with `withKnownIssue` + spec rule ID). UI tests use `XCTestCase` + `XCUIAutomation` (`XCTExpectFailure` + spec rule ID; Xcode 27.3 `FB25692723` breaks sequential Swift Testing UI launches). Name the simulator used in the handover.
 - **Models:** Domain and model types are `Sendable` value types (`struct` or `enum`).
 - **Synchronized folders:** When the app target uses Xcode synchronized folders, new files are picked up automatically without editing `project.pbxproj`.
 - **Recent Apple APIs:** Confirm recent iOS/Apple framework signatures in official Apple docs (Sosumi MCP / Xcode docs) first.
