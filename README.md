@@ -8,7 +8,9 @@ A reusable, spec-driven multi-agent development harness for building software wi
 
 ## How it works (at a glance)
 
-> **Interactive visual guide:** Open [`docs/architecture.html`](docs/architecture.html) in any browser (`open docs/architecture.html` on macOS — zero external dependencies, works offline) for a clickable 4-view diagram covering the end-to-end lifecycle, scenario spotlights, task & Spec Arbiter state machines, the 8-role permission matrix, and the config/sync map.
+> **Visual guides:**
+> - **Interactive diagram (web):** [ivanban.github.io/agent-harness](https://ivanban.github.io/agent-harness/) (or run `open docs/index.html` locally — zero dependencies, works offline) for clickable node inspection, scenario spotlights, and filterable role guardrails.
+> - **GitHub-native diagrams (Mermaid):** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) renders all 4 architecture views (end-to-end flow, `run_task()` state machine, Spec Arbiter triage, roles & config sync) directly on GitHub.
 
 ```mermaid
 flowchart LR
@@ -97,7 +99,8 @@ agent-harness/
 │       ├── QUESTIONS.md       # Starter open-questions log
 │       └── automation.env     # Starter model & tool config
 ├── docs/
-│   └── architecture.html      # Self-contained interactive visual map of the harness (open in any browser)
+│   ├── ARCHITECTURE.md        # GitHub-native Mermaid diagrams and tables for every stage & role
+│   └── index.html             # Self-contained interactive visual map (served via GitHub Pages / open locally)
 └── stacks/
     ├── README.md              # How to author stack packs (with Web, Backend, Android recipes)
     ├── ios-swift/             # Reusable iOS / Swift 6 / SwiftUI stack pack
