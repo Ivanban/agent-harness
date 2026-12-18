@@ -14,8 +14,7 @@ Contributions are welcome — especially new technology stack packs (`stacks/<na
 3. Test your stack end to end in a temporary directory:
    ```sh
    tmp=$(mktemp -d)
-   cp -R . "$tmp/.harness"
-   (cd "$tmp" && .harness/bin/init.sh --stack <name> && python3 .harness/bin/sync.py --check)
+   (cd "$tmp" && "$PWD/bin/init.sh" --stack <name> && python3 .harness/bin/sync.py --check)
    ```
 
 ## Core changes

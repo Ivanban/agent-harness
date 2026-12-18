@@ -1,6 +1,10 @@
 {
   "schemaVersion": 1,
   "projectName": "__PROJECT_NAME__",
+  "harness": {
+    "repo": "https://github.com/Ivanban/agent-harness.git",
+    "ref": "main"
+  },
   "stacks": ["ios-swift"],
   "projectRules": ["docs/ios-rules.md"],
   "sourcePaths": ["__PROJECT_NAME__/**", "Packages/**"],

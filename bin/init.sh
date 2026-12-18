@@ -1,11 +1,12 @@
 #!/bin/sh
 # Non-destructively initializes a new or existing project to use agent-harness.
 #
-# Usage (from project repo root, after adding .harness submodule):
-#   .harness/bin/init.sh [--stack <name|none>] [--name <ProjectName>]
+# Usage (from project repo root):
+#   /path/to/agent-harness/bin/init.sh [--stack <name|none>] [--name <ProjectName>] [--repo <url>] [--ref <ref>]
 #
-# Never overwrites existing project files (harness.json, scripts/build.sh,
-# scripts/test.sh, docs/project-rules.md, planning/QUESTIONS.md, scripts/automation.env).
+# Vendors .harness/ (if not already present) and scaffolds project files without
+# overwriting existing harness.json, scripts/build.sh, scripts/test.sh,
+# docs/*-rules.md, planning/QUESTIONS.md, or scripts/automation.env.
 
 set -eu
 
@@ -13,11 +14,15 @@ HARNESS_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PROJECT_ROOT="$(pwd)"
 STACK="none"
 PROJECT_NAME="$(basename "$PROJECT_ROOT")"
+HARNESS_REPO="https://github.com/Ivanban/agent-harness.git"
+HARNESS_REF="main"
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --stack) STACK="${2:?Missing value for --stack}"; shift 2 ;;
         --name)  PROJECT_NAME="${2:?Missing value for --name}"; shift 2 ;;
+        --repo)  HARNESS_REPO="${2:?Missing value for --repo}"; shift 2 ;;
+        --ref)   HARNESS_REF="${2:?Missing value for --ref}"; shift 2 ;;
         -h|--help)
             sed -n '2,9p' "$0"
             exit 0 ;;
@@ -54,12 +59,25 @@ if [ -e "$PROJECT_ROOT/harness.json" ]; then
     echo "keep:   harness.json (already exists)"
 elif [ "$STACK" != "none" ] && [ -f "$HARNESS_DIR/stacks/$STACK/templates/harness.json" ]; then
     sed "s/__PROJECT_NAME__/$PROJECT_NAME/g" "$HARNESS_DIR/stacks/$STACK/templates/harness.json" > "$PROJECT_ROOT/harness.json"
+    python3 -I -c '
+import json, sys
+p, repo, ref = sys.argv[1], sys.argv[2], sys.argv[3]
+data = json.loads(open(p, encoding="utf-8").read())
+data.setdefault("harness", {})
+data["harness"]["repo"] = repo
+data["harness"]["ref"] = ref
+open(p, "w", encoding="utf-8").write(json.dumps(data, indent=2) + "\n")
+' "$PROJECT_ROOT/harness.json" "$HARNESS_REPO" "$HARNESS_REF"
     echo "create: harness.json (from stack '$STACK')"
 else
     cat > "$PROJECT_ROOT/harness.json" <<EOF
 {
   "schemaVersion": 1,
   "projectName": "$PROJECT_NAME",
+  "harness": {
+    "repo": "$HARNESS_REPO",
+    "ref": "$HARNESS_REF"
+  },
   "stacks": [],
   "projectRules": ["docs/project-rules.md"],
   "sourcePaths": ["src/**"],
@@ -150,16 +168,27 @@ for entry in ".claude/settings.local.json" "planning/run/"; do
     fi
 done
 
-# 6. Run sync.py
+# 6. Vendor .harness/ if not already present in the project
+if [ ! -e "$PROJECT_ROOT/.harness" ] && [ ! -L "$PROJECT_ROOT/.harness" ]; then
+    python3 -I "$HARNESS_DIR/bin/update.py" \
+        --project "$PROJECT_ROOT" \
+        --from "$HARNESS_DIR" \
+        --repo "$HARNESS_REPO" \
+        --ref "$HARNESS_REF" \
+        --no-sync \
+        --no-doctor
+fi
+
+# 7. Run sync.py from the project's .harness/
 echo ""
-python3 -I "$HARNESS_DIR/bin/sync.py"
+HARNESS_PROJECT_ROOT="$PROJECT_ROOT" python3 -I "$PROJECT_ROOT/.harness/bin/sync.py"
 
 echo ""
 echo "Next steps:"
 echo "  1. Edit harness.json (sourcePaths, testPaths, protectedPaths, deniedShellCommands, qa)."
 echo "  2. Wire scripts/build.sh and scripts/test.sh to your project."
 echo "  3. Add your project layout and conventions to $RULES_PATH."
-if [ "$STACK" != "none" ] && [ -f "$HARNESS_DIR/stacks/$STACK/SETUP.md" ]; then
+if [ "$STACK" != "none" ] && [ -f "$PROJECT_ROOT/.harness/stacks/$STACK/SETUP.md" ]; then
     echo "  4. Follow .harness/stacks/$STACK/SETUP.md to install recommended MCPs, plugins, and skills."
 fi
-echo "  5. Run: python3 .harness/bin/sync.py && python3 .harness/bin/doctor.py"
+echo "  5. Run: scripts/update-harness.sh --status && python3 .harness/bin/doctor.py && scripts/check.sh"

@@ -8,6 +8,7 @@ Usage:
 from __future__ import annotations
 
 import importlib.util
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -35,6 +36,19 @@ def main() -> int:
 
     missing = 0
     print(f"Harness doctor: {cfg['projectName']} (stacks: {', '.join(cfg['stacks']) or 'none'})")
+
+    # 0. Vendored harness provenance
+    meta_path = harness_dir / ".vendored.json"
+    if meta_path.is_file():
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        short_sha = str(meta.get("commit", "unknown"))[:12]
+        ref = meta.get("ref", "unknown")
+        mode = "local checkout" if meta.get("local") else "vendored"
+        if meta.get("dirtySource"):
+            mode += ", dirty source"
+        print(f"Harness source: {mode} ({ref} @ {short_sha})")
+    elif (harness_dir / ".git").exists():
+        print("Harness source: Git submodule (consider migrating to vendored .harness via scripts/update-harness.sh)")
 
     # 1. Core + Stack CLI prerequisites
     print("\n== CLI prerequisites")

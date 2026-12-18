@@ -9,7 +9,7 @@ Writes (or with --check, verifies up-to-date):
     - .claude/settings.json, .claude/automation-settings.json, .claude/spec-editor-settings.json
     - .mcp.json (when MCP servers are configured)
     - opencode.json, .opencode/agents/executor.md, .opencode/agents/tester.md
-    - scripts/{run-plan.sh,check.sh,follow-log.sh,clean-run.sh} wrappers
+    - scripts/{run-plan.sh,check.sh,follow-log.sh,clean-run.sh,update-harness.sh} wrappers
     - bundled stack skills (for stacks using strategy "bundled")
     - .claude/skills -> ../.agents/skills symlink (when .agents/skills exists)
 """
@@ -312,6 +312,16 @@ def render_script_wrapper(rel_harness: str, script_name: str) -> str:
     )
 
 
+def render_bin_python_wrapper(rel_harness: str, script_name: str) -> str:
+    return (
+        "#!/bin/sh\n"
+        f"# Managed by {rel_harness}/bin/sync.py — do not edit directly.\n"
+        "set -eu\n"
+        'export HARNESS_PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"\n'
+        f'exec python3 -I "$HARNESS_PROJECT_ROOT/{rel_harness}/bin/{script_name}" "$@"\n'
+    )
+
+
 def sync_file(path: Path, content: str, executable: bool, check_only: bool, drifted: list[str], root: Path) -> None:
     rel = str(path.relative_to(root))
     existing = path.read_text(encoding="utf-8") if path.is_file() and not path.is_symlink() else None
@@ -462,6 +472,14 @@ def main(argv: list[str]) -> int:
             drifted,
             project_root,
         )
+    sync_file(
+        project_root / "scripts" / "update-harness.sh",
+        render_bin_python_wrapper(cfg["harnessRelDir"], "update.py"),
+        True,
+        check_only,
+        drifted,
+        project_root,
+    )
 
     sync_bundled_skills(cfg, harness_dir, project_root, check_only, drifted)
     ensure_claude_skills_symlink(project_root, check_only, drifted)

@@ -21,6 +21,7 @@ import pty
 import py_compile
 import re
 import select
+import shutil
 import subprocess
 import tempfile
 import termios
@@ -103,10 +104,9 @@ def test_stack_none_isolation() -> None:
 
         spec_settings = json.loads((tmp / ".claude" / "spec-editor-settings.json").read_text(encoding="utf-8"))
         denies = spec_settings["permissions"]["deny"]
-        assert "Edit(/src/**)" in denies
-        assert "Write(/tests/**)" in denies
-        assert "Bash(*)" in denies
-        assert "Edit(/docs/spec/**)" not in denies
+        assert denies == ["Bash(*)"], denies
+        auto_settings = json.loads((tmp / ".claude" / "automation-settings.json").read_text(encoding="utf-8"))
+        assert "Edit(/src/**)" in auto_settings["permissions"]["deny"]
 
         # doctor.py on a stack-less project must NOT check any iOS/Xcode tools
         doc = run(["python3", str(tmp / ".harness" / "bin" / "doctor.py")], cwd=tmp, check=False)
@@ -424,12 +424,146 @@ def test_run_plan_end_to_end() -> None:
     print("PASS: test_run_plan_end_to_end")
 
 
+def test_vendored_update_lifecycle() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+
+        # 1. Direct init from HARNESS_ROOT without pre-existing .harness symlink
+        proj_init = tmp / "proj-init"
+        proj_init.mkdir()
+        run(["git", "init", "-q", "-b", "main"], cwd=proj_init)
+        run(["git", "config", "user.email", "test@example.com"], cwd=proj_init)
+        run(["git", "config", "user.name", "Test"], cwd=proj_init)
+
+        run(["sh", str(HARNESS_ROOT / "bin" / "init.sh"), "--stack", "ios-swift", "--name", "InitApp"], cwd=proj_init)
+        assert (proj_init / ".harness").is_dir() and not (proj_init / ".harness").is_symlink()
+        assert not (proj_init / ".harness" / ".git").exists()
+        assert not (proj_init / ".harness" / "tests").exists()
+        assert (proj_init / ".harness" / "stacks" / "ios-swift" / "stack.json").is_file()
+        assert (proj_init / "scripts" / "update-harness.sh").is_file()
+        meta_init = json.loads((proj_init / ".harness" / ".vendored.json").read_text(encoding="utf-8"))
+        assert meta_init["local"] is True
+        assert meta_init["stacks"] == ["ios-swift"]
+        run(["python3", str(proj_init / ".harness" / "bin" / "sync.py"), "--check"], cwd=proj_init)
+
+        # scripts/check.sh warns on local=true but does NOT fail
+        (proj_init / "scripts" / "build.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (proj_init / "scripts" / "test.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (proj_init / "scripts" / "build.sh").chmod(0o755)
+        (proj_init / "scripts" / "test.sh").chmod(0o755)
+        chk = run(["scripts/check.sh"], cwd=proj_init)
+        assert "warning:" in chk.stdout
+
+        # 2. Local upstream git repo with two stacks (alpha + beta) to verify active-stack filtering,
+        #    remote fetch, integrity check, --export, --force, --ref/--pin, and --from.
+        upstream = tmp / "upstream-harness"
+        shutil.copytree(
+            HARNESS_ROOT,
+            upstream,
+            ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc"),
+        )
+        for sname in ("alpha", "beta"):
+            sdir = upstream / "stacks" / sname
+            sdir.mkdir(parents=True, exist_ok=True)
+            (sdir / "stack.json").write_text(
+                json.dumps({"schemaVersion": 1, "name": sname, "description": f"{sname} stack"}) + "\n",
+                encoding="utf-8",
+            )
+            (sdir / "rules.md").write_text(f"# {sname} rules\n", encoding="utf-8")
+        run(["git", "init", "-q", "-b", "main"], cwd=upstream)
+        run(["git", "config", "user.email", "test@example.com"], cwd=upstream)
+        run(["git", "config", "user.name", "Test"], cwd=upstream)
+        run(["git", "add", "-A"], cwd=upstream)
+        run(["git", "commit", "-q", "-m", "v1"], cwd=upstream)
+        v1_sha = run(["git", "rev-parse", "HEAD"], cwd=upstream).stdout.strip()
+        run(["git", "tag", "v1.0.0"], cwd=upstream)
+
+        # Consumer project using only stack "alpha"
+        proj = tmp / "consumer"
+        proj.mkdir()
+        run(["git", "init", "-q", "-b", "main"], cwd=proj)
+        (proj / "harness.json").write_text(
+            json.dumps(
+                {
+                    "schemaVersion": 1,
+                    "projectName": "Consumer",
+                    "harness": {"repo": str(upstream), "ref": "main"},
+                    "stacks": ["alpha"],
+                    "sourcePaths": ["src/**"],
+                    "testPaths": ["tests/**"],
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        run(
+            ["python3", str(upstream / "bin" / "update.py"), "--project", str(proj), "--no-doctor"],
+            cwd=proj,
+        )
+        assert (proj / ".harness" / "stacks" / "alpha" / "stack.json").is_file()
+        assert not (proj / ".harness" / "stacks" / "beta").exists()
+        assert not (proj / ".harness" / "stacks" / "ios-swift").exists()
+        meta = json.loads((proj / ".harness" / ".vendored.json").read_text(encoding="utf-8"))
+        assert meta["commit"] == v1_sha
+        assert meta["local"] is False
+        assert meta["dirtySource"] is False
+
+        ok_chk = run(["scripts/update-harness.sh", "--check"], cwd=proj)
+        assert "ok: .harness matches .vendored.json" in ok_chk.stdout
+
+        # Local edit detection + refusal to overwrite + --export + --force
+        agents_in_harness = proj / ".harness" / "core" / "AGENTS.md"
+        orig_agents = agents_in_harness.read_text(encoding="utf-8")
+        agents_in_harness.write_text(orig_agents + "\n<!-- local tweak -->\n", encoding="utf-8")
+
+        bad_chk = run(["scripts/update-harness.sh", "--check"], cwd=proj, check=False)
+        assert bad_chk.returncode == 1 and "modified: .harness/core/AGENTS.md" in bad_chk.stdout
+
+        refused = run(["scripts/update-harness.sh", "--no-doctor"], cwd=proj, check=False)
+        assert refused.returncode == 1 and "unexported local edits" in refused.stderr
+
+        run(["scripts/update-harness.sh", "--export", str(upstream)], cwd=proj)
+        assert "<!-- local tweak -->" in (upstream / "core" / "AGENTS.md").read_text(encoding="utf-8")
+        run(["git", "checkout", "--", "core/AGENTS.md"], cwd=upstream)
+
+        run(["scripts/update-harness.sh", "--force", "--no-doctor"], cwd=proj)
+        assert (proj / ".harness" / "core" / "AGENTS.md").read_text(encoding="utf-8") == orig_agents
+        run(["scripts/update-harness.sh", "--check"], cwd=proj)
+
+        # Advance upstream main and test --status + --ref v1.0.0 --pin
+        (upstream / "core" / "AGENTS.md").write_text(orig_agents + "\n<!-- v2 -->\n", encoding="utf-8")
+        run(["git", "add", "core/AGENTS.md"], cwd=upstream)
+        run(["git", "commit", "-q", "-m", "v2"], cwd=upstream)
+
+        st = run(["scripts/update-harness.sh", "--status"], cwd=proj).stdout
+        assert "update available" in st, st
+
+        run(["scripts/update-harness.sh", "--ref", "v1.0.0", "--pin", "--no-doctor"], cwd=proj)
+        pinned_manifest = json.loads((proj / "harness.json").read_text(encoding="utf-8"))
+        assert pinned_manifest["harness"]["ref"] == "v1.0.0"
+        pinned_meta = json.loads((proj / ".harness" / ".vendored.json").read_text(encoding="utf-8"))
+        assert pinned_meta["commit"] == v1_sha
+        assert pinned_meta["ref"] == "v1.0.0"
+
+        # --from dirty local checkout marks local=true, dirtySource=true
+        (upstream / "core" / "AGENTS.md").write_text(orig_agents + "\n<!-- dirty -->\n", encoding="utf-8")
+        run(["scripts/update-harness.sh", "--from", str(upstream), "--no-doctor"], cwd=proj)
+        dirty_meta = json.loads((proj / ".harness" / ".vendored.json").read_text(encoding="utf-8"))
+        assert dirty_meta["local"] is True and dirty_meta["dirtySource"] is True
+        assert "<!-- dirty -->" in (proj / ".harness" / "core" / "AGENTS.md").read_text(encoding="utf-8")
+
+    print("PASS: test_vendored_update_lifecycle")
+
+
 def main() -> int:
     test_core_is_stack_agnostic()
     test_syntax()
     test_stack_none_isolation()
     test_ios_stack_pack()
     test_arbiter_py_unit()
+    test_vendored_update_lifecycle()
     test_run_plan_end_to_end()
     print("\nALL HARNESS CHECKS PASSED")
     return 0

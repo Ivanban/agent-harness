@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Loads and merges stack.json manifests with the project's harness.json.
 
-Used by sync.py, doctor.py, run-plan.sh, and check.sh. Pure Python stdlib.
+Used by sync.py, update.py, doctor.py, run-plan.sh, and check.sh. Pure Python stdlib.
 """
 
 from __future__ import annotations
@@ -14,6 +14,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+
+DEFAULT_HARNESS_REPO = "https://github.com/Ivanban/agent-harness.git"
+DEFAULT_HARNESS_REF = "main"
 
 UNIVERSAL_PROTECTED_PATHS = [
     "docs/spec/**",
@@ -154,7 +157,10 @@ def load_merged_config(
         stack_dir = harness_dir / "stacks" / stack_name
         stack_json_path = stack_dir / "stack.json"
         if not stack_json_path.is_file():
-            raise FileNotFoundError(f"Stack '{stack_name}' not found at {stack_json_path}")
+            raise FileNotFoundError(
+                f"Stack '{stack_name}' not found at {stack_json_path} "
+                f"(run scripts/update-harness.sh to vendor configured stacks)"
+            )
         sm = load_json(stack_json_path)
         stack_manifests[stack_name] = sm
 
@@ -207,8 +213,16 @@ def load_merged_config(
     qa_target = qa_cfg.get("target") or "your QA environment"
     qa_language = qa_cfg.get("language") or ""
 
+    harness_cfg = project.get("harness") or {}
+    harness_repo = str(harness_cfg.get("repo") or DEFAULT_HARNESS_REPO)
+    harness_ref = str(harness_cfg.get("ref") or DEFAULT_HARNESS_REF)
+
     return {
         "projectName": project.get("projectName") or project_root.name,
+        "harness": {
+            "repo": harness_repo,
+            "ref": harness_ref,
+        },
         "harnessRelDir": rel_harness,
         "stacks": stacks,
         "stackRules": dedupe(stack_rules),
@@ -307,6 +321,8 @@ def cmd_shell_env(cfg: dict[str, Any]) -> None:
 
     kv = {
         "HARNESS_PROJECT_NAME": cfg["projectName"],
+        "HARNESS_REPO": cfg["harness"]["repo"],
+        "HARNESS_REF": cfg["harness"]["ref"],
         "HARNESS_REL_DIR": cfg["harnessRelDir"],
         "HARNESS_QA_TARGET": cfg["qa"]["target"],
         "HARNESS_QA_LANGUAGE": cfg["qa"]["language"],

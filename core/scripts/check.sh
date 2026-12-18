@@ -25,6 +25,9 @@ if python3 -I "$HARNESS_DIR/bin/sync.py" --check; then
 else
     status=1
 fi
+if [ -f "$HARNESS_DIR/bin/update.py" ]; then
+    python3 -I "$HARNESS_DIR/bin/update.py" --check || true
+fi
 
 eval "$(python3 -I "$HARNESS_DIR/bin/harness-config.py" shell-env)" || {
     echo "FAILED: could not load harness.json" >&2

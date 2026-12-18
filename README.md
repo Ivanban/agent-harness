@@ -52,6 +52,7 @@ agent-harness/
 ├── bin/
 │   ├── init.sh                # Non-destructively bootstraps a new or in-progress project
 │   ├── sync.py                # Renders agent configs, permissions, and script wrappers from harness.json + stack.json
+│   ├── update.py              # Vendors/updates active stacks in .harness/, verifies integrity, and exports local edits
 │   ├── doctor.py              # Checks CLI tools, installed skills, MCP servers, and stack setup
 │   ├── harness-config.py      # Merges stack.json + harness.json and enforces role path boundaries
 │   ├── arbiter.py             # Parses Spec Arbiter verdicts/options, QUESTIONS.md, and tree-boundary guards
@@ -88,20 +89,21 @@ agent-harness/
 
 ## How projects consume this repository
 
-Each project adds `agent-harness` as a Git submodule at `.harness/`.
+Each project vendors the active subset of `agent-harness` (`bin/`, `core/`, `LICENSE`, `README.md`, and the stacks declared in `harness.json`) as ordinary committed files under `.harness/`, with provenance and SHA-256 checksums recorded in `.harness/.vendored.json`.
 
-Why a submodule at `.harness/`?
-- **Version-pinned per project:** Upgrading the harness for a Web project never breaks an in-flight iOS feature.
+Why vendored `.harness/` (instead of a Git submodule)?
+- **Zero submodule fragility:** Branch switches, `git stash`, `git pull`, and automated `run-plan.sh` commits never leave `.harness/` detached or on a stale commit. Plain `git clone` works out of the box with no extra flags or global installs.
+- **Version-pinned per project:** Each project's `harness.json` pins its `harness.repo` + `harness.ref` (branch, tag, or commit SHA), and `.harness/.vendored.json` locks the exact vendored commit and file hashes.
 - **Readable inside agent sandboxes:** Because `.harness/` lives inside the project workspace, Claude Code, OpenCode, and IDE agents can read `.harness/core/docs/*` and `.harness/stacks/*` without escaping the workspace sandbox.
 - **One manifest (`harness.json`) drives everything:** `python3 .harness/bin/sync.py` merges `stacks/<name>/stack.json` defaults with the project's `harness.json` and generates all tool-specific config files automatically:
   - `AGENTS.md` and `CLAUDE.md`
   - `.claude/settings.json`, `.claude/automation-settings.json`, and `.claude/spec-editor-settings.json`
   - `.mcp.json` (when MCP servers are configured)
   - `opencode.json`, `.opencode/agents/executor.md`, and `.opencode/agents/tester.md`
-  - Thin executable wrappers in `scripts/{run-plan.sh,check.sh,follow-log.sh,clean-run.sh}`
+  - Thin executable wrappers in `scripts/{run-plan.sh,check.sh,follow-log.sh,clean-run.sh,update-harness.sh}`
   - `.claude/skills -> ../.agents/skills` symlink (and any `bundled` stack skills)
 
-`scripts/check.sh` runs `python3 .harness/bin/sync.py --check` on every check so generated configs can never silently drift out of sync with `harness.json` or `.harness/`.
+`scripts/check.sh` runs `python3 .harness/bin/sync.py --check` on every check so generated configs can never silently drift out of sync with `harness.json` or `.harness/`, and warns if `.harness/` has unexported local edits or was vendored from a local checkout.
 
 ---
 
@@ -109,48 +111,43 @@ Why a submodule at `.harness/`?
 
 ### Option A: Brand-new project
 
-From the root of your new Git repository:
+Keep one local clone of `agent-harness` (for example `~/dev/agent-harness`), then run `init.sh` from the root of your new Git repository:
 
 ```sh
-# 1. Add the submodule
-git submodule add https://github.com/Ivanban/agent-harness.git .harness
-
-# 2. Scaffold project files (use --stack ios-swift, or --stack none for a custom stack)
-.harness/bin/init.sh --stack none
+# Vendors .harness/ (active stacks only) and scaffolds project files
+~/dev/agent-harness/bin/init.sh --stack none
+# Or for an iOS project:
+~/dev/agent-harness/bin/init.sh --stack ios-swift
 ```
 
 Then configure the three project-owned pieces:
-1. **`harness.json`** — set `projectName`, `sourcePaths`, `testPaths`, `protectedPaths`, `deniedShellCommands`, `mcpServers`, and `qa.target`.
+1. **`harness.json`** — set `projectName`, `harness.repo`/`ref`, `sourcePaths`, `testPaths`, `protectedPaths`, `deniedShellCommands`, `mcpServers`, and `qa.target`.
 2. **`scripts/build.sh` and `scripts/test.sh`** — implement the two project contract scripts:
    - `scripts/build.sh`: compiles/typechecks and runs all linters (exits non-zero on error).
    - `scripts/test.sh [--build-only]`: runs unit tests (with `--build-only`, compiles tests without running assertions for deferred-test tasks).
 3. **`docs/project-rules.md`** (or `docs/<stack>-rules.md`) — document your folder layout, architecture boundaries, and project-specific rules.
 
-Finally, sync configs and verify your environment:
+Finally, lock to upstream (if you initialized from a local clone) and verify your environment:
 
 ```sh
-python3 .harness/bin/sync.py
+scripts/update-harness.sh
 python3 .harness/bin/doctor.py
 scripts/check.sh
 ```
 
 ### Option B: Project already in progress
 
-`.harness/bin/init.sh` is **non-destructive**: it never overwrites existing `harness.json`, `scripts/build.sh`, `scripts/test.sh`, `scripts/automation.env`, `planning/QUESTIONS.md`, or `docs/*-rules.md`.
+`init.sh` is **non-destructive**: it never overwrites existing `harness.json`, `scripts/build.sh`, `scripts/test.sh`, `scripts/automation.env`, `planning/QUESTIONS.md`, or `docs/*-rules.md`.
 
-1. Run `git submodule add https://github.com/Ivanban/agent-harness.git .harness` and `.harness/bin/init.sh --stack <stack|none>`.
+1. From your project root, run `~/dev/agent-harness/bin/init.sh --stack <stack|none>`.
 2. If your repo already has an `AGENTS.md` or `CLAUDE.md` with project-specific instructions, move those project-specific bullets into `docs/project-rules.md` before running `sync.py` (which manages the universal `AGENTS.md` and `CLAUDE.md`).
 3. Merge your existing build/lint/test commands into `scripts/build.sh` and `scripts/test.sh`.
-4. Run `python3 .harness/bin/sync.py`, `python3 .harness/bin/doctor.py`, and `scripts/check.sh`.
+4. Run `scripts/update-harness.sh`, `python3 .harness/bin/doctor.py`, and `scripts/check.sh`.
 5. You do **not** need to write specs for legacy code upfront — add specs under `docs/spec/` incrementally for new features or refactors.
 
 ### Cloning a project that uses `.harness`
 
-```sh
-git clone --recurse-submodules <project-repo-url>
-# Or, if already cloned without --recurse-submodules:
-git submodule update --init --recursive
-```
+A plain `git clone <project-repo-url>` is all that's needed — `.harness/` is committed directly in the repo.
 
 ---
 
@@ -201,17 +198,34 @@ scripts/clean-run.sh
 
 ---
 
-## Upgrading the harness in a project
+## Upgrading and developing the harness
 
-1. Make and commit changes in the `agent-harness` repo (and push to GitHub).
-2. In each consuming project:
+### Pulling upstream updates into a project
+
+```sh
+scripts/update-harness.sh              # fetch harness.ref from harness.repo, re-vendor active stacks, sync + doctor
+scripts/update-harness.sh --status     # inspect vendored commit, local edits, and upstream status
+scripts/update-harness.sh --ref v1.2.0 --pin   # pin a specific tag/branch/SHA in harness.json
+scripts/check.sh
+```
+
+Review `git diff` and commit the updated `.harness/` snapshot plus any regenerated configs.
+
+### Iterating on `agent-harness` locally
+
+1. Edit in your standalone `agent-harness` clone and run `python3 tests/check-harness.py`.
+2. Test live inside a consuming project before pushing:
    ```sh
-   git submodule update --remote .harness
-   python3 .harness/bin/sync.py
-   python3 .harness/bin/doctor.py
-   scripts/check.sh
+   scripts/update-harness.sh --from /path/to/agent-harness
+   # Or set HARNESS_LOCAL_REPO=/path/to/agent-harness in your shell and run:
+   scripts/update-harness.sh --local
    ```
-3. Review `git diff` and commit the bumped `.harness` pointer plus any updated generated configs.
+   (`scripts/check.sh` prints a reminder while vendored from a local checkout, without failing.)
+3. If you made a quick fix directly inside a project's `.harness/`, copy it back into your harness clone before committing upstream:
+   ```sh
+   scripts/update-harness.sh --export /path/to/agent-harness
+   ```
+4. Commit and push in `agent-harness`, then run `scripts/update-harness.sh` in the consuming project to lock `.harness/.vendored.json` to the pushed commit.
 
 ---
 
@@ -223,6 +237,10 @@ Every consuming project has a single `harness.json` at repo root. All fields are
 {
   "schemaVersion": 1,
   "projectName": "MyApp",
+  "harness": {
+    "repo": "https://github.com/Ivanban/agent-harness.git",
+    "ref": "main"
+  },
   "stacks": ["ios-swift"],
   "projectRules": ["docs/ios-rules.md"],
   "sourcePaths": ["MyApp/**", "Packages/**"],
@@ -241,7 +259,8 @@ Every consuming project has a single `harness.json` at repo root. All fields are
 }
 ```
 
-- **`stacks`**: Stack packs to inherit from `.harness/stacks/<name>/`.
+- **`harness`**: Upstream `repo` URL and `ref` (branch, tag, or commit SHA) used by `scripts/update-harness.sh`.
+- **`stacks`**: Stack packs to vendor and inherit from `.harness/stacks/<name>/`.
 - **`projectRules`**: Project-specific rule files (counted alongside `AGENTS.md`, `CLAUDE.md`, and stack `rules.md` against the 4,000-token context budget).
 - **`sourcePaths`**: Directories denied to Planner and Reviewer (`automation-settings.json`).
 - **`testPaths`**: Only paths the Tester agent is allowed to edit (besides the active task file and `planning/QUESTIONS.md`).
