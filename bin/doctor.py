@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -55,7 +56,7 @@ def main() -> int:
     core_prereqs = [
         {"name": "git", "check": "command -v git", "install": "Install Git"},
         {"name": "python3", "check": "command -v python3", "install": "Install Python 3"},
-        {"name": "jq", "check": "command -v jq", "install": "brew install jq (needed by scripts/follow-log.sh)"},
+        {"name": "jq", "check": "command -v jq", "install": "Install jq (e.g. brew install jq or apt install jq; needed by scripts/follow-log.sh)"},
     ]
     seen_names: set[str] = set()
     for p in core_prereqs + cfg["prerequisites"]:
@@ -88,6 +89,13 @@ def main() -> int:
             print(f"  ok: {rel}")
         else:
             print(f"  MISSING: {rel}")
+            missing += 1
+    ui_test_script = project_root / "scripts" / "ui-test.sh"
+    if ui_test_script.is_file():
+        if os.access(ui_test_script, os.X_OK):
+            print("  ok: scripts/ui-test.sh (optional UI test runner)")
+        else:
+            print("  MISSING: scripts/ui-test.sh is not executable (run: chmod +x scripts/ui-test.sh)")
             missing += 1
 
     # 4. Skills

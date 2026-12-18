@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "projectName": "__PROJECT_NAME__",
+  "harness": {
+    "repo": "https://github.com/Ivanban/agent-harness.git",
+    "ref": "main"
+  },
+  "stacks": ["android-kotlin"],
+  "projectRules": ["docs/android-rules.md"],
+  "sourcePaths": [
+    "**/src/main/**"
+  ],
+  "testPaths": [
+    "**/src/test/**",
+    "**/src/androidTest/**"
+  ],
+  "protectedPaths": [],
+  "askPaths": [],
+  "skills": [],
+  "qa": {
+    "target": "the Android device / emulator"
+  }
+}

@@ -14,7 +14,7 @@ stacks/<name>/
 ├── automation.md       # Optional: stack-specific Planner / Tester / Reviewer rules
 ├── skills/             # Optional: custom skills bundled inside this stack (when skills.strategy == "bundled")
 ├── scripts/            # Optional: reusable linter / skill-sync helpers
-└── templates/          # Optional: starter harness.json, build.sh, test.sh used by bin/init.sh
+└── templates/          # Optional: starter harness.json, build.sh, test.sh, ui-test.sh used by bin/init.sh
 ```
 
 ## `stack.json` schema
@@ -72,13 +72,14 @@ stacks/<name>/
 
 ## Recipes for other technologies
 
-| Concern | `ios-swift` (included) | `web-ts` (React / Next / Vite) | `backend-*` (Go / Python / Node) | `android-kotlin` (Jetpack Compose) |
+| Concern | `ios-swift` (included) | `android-kotlin` (included) | `web-ts` (React / Next / Vite) | `backend-*` (Go / Python / Node) |
 |---|---|---|---|---|
-| `scripts/build.sh` | `xcodebuild` + `swiftlint.sh` | `tsc --noEmit` + `eslint` + `build` | `go build` / `ruff`+`mypy` / `cargo check` | `./gradlew assembleDebug ktlintCheck detekt` |
-| `scripts/test.sh [--build-only]` | `xcodebuild test` / `build-for-testing` | `vitest run` / `tsc --noEmit` | `go test ./...` / `pytest` / `go test -c` | `./gradlew testDebugUnitTest` / `compileDebugUnitTestKotlin` |
-| `defaultDeniedShellCommands` | `xcodebuild *`, `swift test *` | `npm test *`, `pnpm test *`, `npx vitest *` | `go test *`, `pytest *`, `cargo test *` | `./gradlew *`, `gradle *` |
-| Tester defect marker (`automation.md`) | `withKnownIssue` | `test.fails(...)` | `t.Skip("KNOWN: R4")` / `@pytest.mark.xfail` | `@Ignore("KNOWN: R4")` |
-| Reviewer visual check (`automation.md`) | Xcode `RenderPreview` | Playwright / Storybook (or N/A) | N/A | Compose Preview / Paparazzi (or N/A) |
-| `reviewPreflight` | `pgrep -x Xcode` | Optional (none or dev-server check) | None (`""`) | Optional (none) |
-| Recommended MCPs (`stack.json`) | `sosumi`, Xcode plugin | `context7`, optional `playwright` | `context7` | `context7` |
-| `qa.target` (`harness.json`) | `"the iPhone"` | `"Chrome / staging"` | `"staging API / Postman"` | `"Android device / emulator"` |
+| `scripts/build.sh` | `xcodebuild` + `swiftlint.sh` | `./gradlew assembleDebug ktlintCheck detekt lintDebug` + `lint-guards.sh` | `tsc --noEmit` + `eslint` + `build` | `go build` / `ruff`+`mypy` / `cargo check` |
+| `scripts/test.sh [--build-only]` | `xcodebuild test` / `build-for-testing` | `./gradlew testDebugUnitTest` / `compileDebugUnitTestKotlin` | `vitest run` / `tsc --noEmit` | `go test ./...` / `pytest` / `go test -c` |
+| `scripts/ui-test.sh` | `xcodebuild test` (XCUIAutomation) | Robolectric Compose UI tests (`--instrumented` for emulator/device) | Playwright / Cypress | N/A |
+| `defaultDeniedShellCommands` | `xcodebuild *`, `swift test *` | `./gradlew *`, `gradle *`, `adb *` | `npm test *`, `pnpm test *`, `npx vitest *` | `go test *`, `pytest *`, `cargo test *` |
+| Tester defect marker (`automation.md`) | `withKnownIssue` / `XCTExpectFailure` | `@Ignore("KNOWN: R4")` / `@Disabled(...)` | `test.fails(...)` | `t.Skip("KNOWN: R4")` / `@pytest.mark.xfail` |
+| Reviewer visual check (`automation.md`) | Xcode `RenderPreview` | N/A (manual QA / optional screenshot tests) | Playwright / Storybook (or N/A) | N/A |
+| `reviewPreflight` | `pgrep -x Xcode` | None (`""`) | Optional (none or dev-server check) | None (`""`) |
+| Recommended MCPs (`stack.json`) | `sosumi`, Xcode plugin | `context7` | `context7`, optional `playwright` | `context7` |
+| `qa.target` (`harness.json`) | `"the iPhone"` | `"the Android device / emulator"` | `"Chrome / staging"` | `"staging API / Postman"` |

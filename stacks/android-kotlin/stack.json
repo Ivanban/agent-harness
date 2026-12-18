@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "name": "android-kotlin",
+  "description": "Modern Android / Kotlin / Jetpack Compose app stack",
+  "defaultProjectRules": "docs/android-rules.md",
+  "defaultProtectedPaths": [
+    "settings.gradle.kts",
+    "build.gradle.kts",
+    "**/build.gradle.kts",
+    "gradle/libs.versions.toml",
+    "gradle.properties",
+    "gradle/wrapper/**",
+    "**/AndroidManifest.xml",
+    "detekt.yml",
+    ".editorconfig"
+  ],
+  "defaultAskPaths": [
+    "gradle/libs.versions.toml",
+    "**/build.gradle.kts",
+    "**/AndroidManifest.xml"
+  ],
+  "defaultDeniedShellCommands": [
+    "./gradlew *",
+    "gradle *",
+    "adb *"
+  ],
+  "reviewPreflight": "",
+  "mcpServers": {
+    "context7": {
+      "recommended": true,
+      "purpose": "Up-to-date Kotlin, AndroidX, Material 3, and Jetpack Compose docs for verifying recent APIs",
+      "claude": {
+        "type": "http",
+        "url": "https://mcp.context7.com/mcp"
+      },
+      "opencode": {
+        "type": "remote",
+        "url": "https://mcp.context7.com/mcp"
+      },
+      "claudeToolPrefix": "mcp__context7",
+      "roles": ["planner", "executor", "reviewer"]
+    }
+  },
+  "agentPlugins": [],
+  "skills": {
+    "strategy": "external",
+    "recommended": [],
+    "optional": []
+  },
+  "prerequisites": [
+    {
+      "name": "java",
+      "check": "command -v java",
+      "install": "Install JDK 17 or 21 (e.g. Android Studio JBR, Temurin, or SDKMAN)"
+    }
+  ],
+  "toolVars": {
+    "CONTEXT7_MCP": "mcp__context7"
+  },
+  "roleTools": {
+    "planner": [
+      "${CONTEXT7_MCP}"
+    ],
+    "reviewer": [
+      "${CONTEXT7_MCP}"
+    ]
+  }
+}

@@ -11,7 +11,7 @@ Every spec file except `docs/spec/README.md` follows this template. Omit section
 
 > **Status:** Implemented | Reviewed | Draft | Not written
 > **Kind:** Detailed spec | Feature overview | Reference
-> **Scope:** `<path>` (or All targets / Product-wide)
+> **Scope:** `<path>` (or All modules / Product-wide)
 > **Boards:** `docs/design/<area>/` (`Board1`, `Board2`)
 > **Related:** `spec-a.md`, `spec-b.md`
 
@@ -43,7 +43,7 @@ Placed immediately below the `#` title inside a single blockquote:
   - `Detailed spec`: authoritative rules that tasks quote directly.
   - `Feature overview`: cross-cutting summary of a feature whose detailed rules live in other specs. Include this precedence line in the intro paragraph: *"This file is a feature overview. Detailed rules live in the linked specs; on any conflict, the detailed spec wins."*
   - `Reference`: product overview or design token table.
-- **`Scope`**: source directories, packages, services, or targets covered by the spec (`Product-wide`, `All targets`, `Cross-cutting`, or exact paths).
+- **`Scope`**: source directories, modules, packages, services, or targets covered by the spec (`Product-wide`, `All modules`, `Cross-cutting`, or exact paths).
 - **`Boards`**: omit if no design boards apply. List folder paths and board basenames.
 - **`Related`**: omit if none. Comma-separated basenames of related specs.
 
@@ -81,7 +81,7 @@ Apply these across specs, developer guides, workflow docs, and agent definitions
   - `` (`ui-app.md` A5, A6) ``
   - `` (`docs/project-rules.md` R1) ``
   - Never use `§N` section numbers; cite rule IDs or italicized section titles (`` `workflow.md`, *Example — checkout* ``).
-- **Units and numbers**: space before units (`16 pt`, `44 × 44 px`, `1 s`); no space before `%` (`40%`, `35%`). Use the multiplication sign `×` for dimensions.
+- **Units and numbers**: space before units (`16 dp`, `16 pt`, `44 × 44 px`, `1 s`); no space before `%` (`40%`, `35%`). Use the multiplication sign `×` for dimensions.
 - **Domain vocabulary**: define project-specific domain terms consistently in `docs/spec/README.md` or `docs/*-rules.md` and use them unchanged across every spec.
 
 ## Developer guides, workflow docs, and agent definitions

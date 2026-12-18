@@ -8,6 +8,29 @@ A reusable, spec-driven multi-agent development harness for building software wi
 
 ## How it works (at a glance)
 
+> **Interactive visual guide:** Open [`docs/architecture.html`](docs/architecture.html) in any browser (`open docs/architecture.html` on macOS — zero external dependencies, works offline) for a clickable 4-view diagram covering the end-to-end lifecycle, scenario spotlights, task & Spec Arbiter state machines, the 8-role permission matrix, and the config/sync map.
+
+```mermaid
+flowchart LR
+    Design["1. Design (Human) — docs/spec/"] -->|main| Plan["2. Plan (Claude) — run-plan.sh plan"]
+    Plan --> Gate{"Plan OK? (or AUTO_APPROVE)"}
+    Gate --> Exec["3. Execute (OpenCode) — Executor / Tester"]
+    Exec --> Check["check.sh + ui-test.sh + auto-commit"]
+    Check -->|next task| Exec
+    Check -->|spike| Spike["Spike Gate (Human validates)"]
+    Spike -->|resume| Exec
+    Check -->|0 pending| Review["4. Review (Claude) — diff, previews, risks"]
+    Review -->|VERDICT: fix| Exec
+    Review -->|VERDICT: pass| QA["5. Manual QA (Human) — run-plan.sh qa"]
+    QA -->|Fail / comment| QAFix["QA Fix Planner (round N+1 / --resume)"]
+    QAFix --> Exec
+    QA -->|All Pass| Merge["6. Merge & Clean — git merge + clean-run.sh"]
+
+    Questions["Blocking QUESTIONS.md (any stage)"] -.-> Arbiter["Spec Arbiter (Read-only)"]
+    Arbiter -.->|resolved| Exec
+    Arbiter -.->|needs-human| Applier["Human + Spec Applier"]
+```
+
 ```text
 1. Design (Human + strong model in chat)
      └─► Write/update specs in docs/spec/ (and optional UI boards in docs/design/)
@@ -73,16 +96,26 @@ agent-harness/
 │   └── templates/
 │       ├── QUESTIONS.md       # Starter open-questions log
 │       └── automation.env     # Starter model & tool config
+├── docs/
+│   └── architecture.html      # Self-contained interactive visual map of the harness (open in any browser)
 └── stacks/
     ├── README.md              # How to author stack packs (with Web, Backend, Android recipes)
-    └── ios-swift/             # Reusable iOS / Swift 6 / SwiftUI stack pack
-        ├── stack.json         # Recommended MCPs (Sosumi), Xcode plugin, skills, CLI prereqs, role tools
-        ├── SETUP.md           # Step-by-step developer onboarding for iOS
-        ├── rules.md           # Reusable Swift 6 & SwiftUI rules (SW1–SW10)
-        ├── automation.md      # iOS Planner / Tester / Reviewer addendum (RenderPreview, withKnownIssue)
-        ├── swiftlint-base.yml # Reusable SwiftLint base configuration
-        ├── scripts/           # Reusable swiftlint.sh and Xcode update-skills.sh
-        └── templates/         # Starter harness.json, build.sh, test.sh
+    ├── ios-swift/             # Reusable iOS / Swift 6 / SwiftUI stack pack
+    │   ├── stack.json         # Recommended MCPs (Sosumi), Xcode plugin, skills, CLI prereqs, role tools
+    │   ├── SETUP.md           # Step-by-step developer onboarding for iOS
+    │   ├── rules.md           # Reusable Swift 6 & SwiftUI rules (SW1–SW10)
+    │   ├── automation.md      # iOS Planner / Tester / Reviewer addendum (RenderPreview, withKnownIssue)
+    │   ├── swiftlint-base.yml # Reusable SwiftLint base configuration
+    │   ├── scripts/           # Reusable swiftlint.sh and Xcode update-skills.sh
+    │   └── templates/         # Starter harness.json, build.sh, test.sh
+    └── android-kotlin/        # Reusable Android / Kotlin / Jetpack Compose stack pack
+        ├── stack.json         # Recommended MCPs (Context7), Gradle/manifest protections, CLI prereqs, role tools
+        ├── SETUP.md           # Step-by-step developer onboarding for Android
+        ├── rules.md           # Reusable Kotlin & Jetpack Compose rules (KC1–KC10)
+        ├── automation.md      # Android Planner / Tester / Reviewer addendum (Robolectric UI tests, @Ignore)
+        ├── detekt-base.yml    # Reusable Detekt base configuration
+        ├── scripts/           # Reusable lint-guards.sh (bans lint suppressions & GlobalScope)
+        └── templates/         # Starter harness.json, build.sh, test.sh, ui-test.sh
 ```
 
 ---
@@ -116,8 +149,9 @@ Keep one local clone of `agent-harness` (for example `~/dev/agent-harness`), the
 ```sh
 # Vendors .harness/ (active stacks only) and scaffolds project files
 ~/dev/agent-harness/bin/init.sh --stack none
-# Or for an iOS project:
+# Or for an iOS or Android project:
 ~/dev/agent-harness/bin/init.sh --stack ios-swift
+~/dev/agent-harness/bin/init.sh --stack android-kotlin
 ```
 
 Then configure the three project-owned pieces:

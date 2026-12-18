@@ -159,6 +159,10 @@ else
     echo "keep:   scripts/test.sh (already exists)"
 fi
 
+if [ "$STACK" != "none" ] && [ -f "$HARNESS_DIR/stacks/$STACK/templates/ui-test.sh" ]; then
+    copy_if_missing "$HARNESS_DIR/stacks/$STACK/templates/ui-test.sh" "scripts/ui-test.sh" 1
+fi
+
 # 5. Ensure .gitignore ignores planning/run/ and .claude/settings.local.json
 touch "$PROJECT_ROOT/.gitignore"
 for entry in ".claude/settings.local.json" "planning/run/"; do

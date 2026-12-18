@@ -87,6 +87,10 @@ def test_syntax() -> None:
         "core/scripts/clean-run.sh",
         "stacks/ios-swift/templates/build.sh",
         "stacks/ios-swift/templates/test.sh",
+        "stacks/android-kotlin/scripts/lint-guards.sh",
+        "stacks/android-kotlin/templates/build.sh",
+        "stacks/android-kotlin/templates/test.sh",
+        "stacks/android-kotlin/templates/ui-test.sh",
     ):
         run(["sh", "-n", str(HARNESS_ROOT / rel)], cwd=HARNESS_ROOT)
     for py_file in sorted((HARNESS_ROOT / "bin").glob("*.py")):
@@ -172,6 +176,227 @@ def test_ios_stack_pack() -> None:
         assert "mcp__custom_xcode__RenderPreview" in out_override, out_override
 
     print("PASS: test_ios_stack_pack")
+
+
+def test_android_stack_pack() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        run(["git", "init", "-q", "-b", "main"], cwd=tmp)
+        run(["git", "config", "user.email", "test@example.com"], cwd=tmp)
+        run(["git", "config", "user.name", "Test"], cwd=tmp)
+
+        run(["sh", str(HARNESS_ROOT / "bin" / "init.sh"), "--stack", "android-kotlin", "--name", "AndroidApp"], cwd=tmp)
+
+        # Active stack vendoring: android-kotlin only, never ios-swift
+        assert (tmp / ".harness" / "stacks" / "android-kotlin" / "stack.json").is_file()
+        assert not (tmp / ".harness" / "stacks" / "ios-swift").exists()
+        assert (tmp / "docs" / "android-rules.md").is_file()
+        assert (tmp / "scripts" / "build.sh").is_file()
+        assert (tmp / "scripts" / "test.sh").is_file()
+        assert (tmp / "scripts" / "ui-test.sh").is_file()
+        assert os.access(tmp / "scripts" / "ui-test.sh", os.X_OK)
+
+        run(["python3", str(tmp / ".harness" / "bin" / "sync.py"), "--check"], cwd=tmp)
+
+        # Regression test: OpenCode glob normalization for **/src/test/** and **/src/androidTest/**
+        tester_md = (tmp / ".opencode" / "agents" / "tester.md").read_text(encoding="utf-8")
+        assert 'resource: "*src/test/*"' in tester_md, tester_md
+        assert 'resource: "*src/androidTest/*"' in tester_md, tester_md
+        assert "**" not in tester_md, tester_md
+
+        # Context7 MCP configured cleanly
+        mcp_doc = json.loads((tmp / ".mcp.json").read_text(encoding="utf-8"))
+        assert "context7" in mcp_doc["mcpServers"], mcp_doc
+        oc_doc = json.loads((tmp / "opencode.json").read_text(encoding="utf-8"))
+        assert "context7" in oc_doc["mcp"]["servers"], oc_doc
+
+        # Default and overridden toolVars expansion
+        env = dict(os.environ, HARNESS_PROJECT_ROOT=str(tmp))
+        env.pop("CONTEXT7_MCP", None)
+        out_default = run(["python3", str(tmp / ".harness" / "bin" / "harness-config.py"), "shell-env"], cwd=tmp, env=env).stdout
+        assert "mcp__context7" in out_default, out_default
+        assert "HARNESS_REVIEW_PREFLIGHT=''" in out_default, out_default
+
+        env["CONTEXT7_MCP"] = "mcp__custom_ctx7"
+        out_override = run(["python3", str(tmp / ".harness" / "bin" / "harness-config.py"), "shell-env"], cwd=tmp, env=env).stdout
+        assert "mcp__custom_ctx7" in out_override, out_override
+
+        # Role path boundaries on multi-module Android paths
+        cfg_bin = tmp / ".harness" / "bin" / "harness-config.py"
+        ok_exec = run(
+            ["python3", str(cfg_bin), "verify-paths", "executor"],
+            cwd=tmp,
+            env=env,
+            input_text="app/src/main/kotlin/com/example/App.kt\ncore/domain/src/main/kotlin/Model.kt\n",
+            check=False,
+        )
+        assert ok_exec.returncode == 0, ok_exec.stdout + ok_exec.stderr
+
+        bad_exec = run(
+            ["python3", str(cfg_bin), "verify-paths", "executor"],
+            cwd=tmp,
+            env=env,
+            input_text="gradle/libs.versions.toml\napp/build.gradle.kts\napp/src/main/AndroidManifest.xml\n",
+            check=False,
+        )
+        assert bad_exec.returncode == 1
+        for p in ("gradle/libs.versions.toml", "app/build.gradle.kts", "app/src/main/AndroidManifest.xml"):
+            assert p in bad_exec.stdout, bad_exec.stdout
+
+        ok_tester = run(
+            ["python3", str(cfg_bin), "verify-paths", "tester", "planning/tasks/pending/002-tests.md"],
+            cwd=tmp,
+            env=env,
+            input_text="app/src/test/kotlin/HomeUiTest.kt\ncore/domain/src/test/kotlin/ModelTest.kt\napp/src/androidTest/kotlin/DeviceTest.kt\n",
+            check=False,
+        )
+        assert ok_tester.returncode == 0, ok_tester.stdout + ok_tester.stderr
+
+        bad_tester = run(
+            ["python3", str(cfg_bin), "verify-paths", "tester", "planning/tasks/pending/002-tests.md"],
+            cwd=tmp,
+            env=env,
+            input_text="app/src/main/kotlin/HomeScreen.kt\n",
+            check=False,
+        )
+        assert bad_tester.returncode == 1 and "app/src/main/kotlin/HomeScreen.kt" in bad_tester.stdout
+
+        # doctor.py checks java & optional ui-test.sh and leaks zero iOS/Xcode tools
+        doc = run(["python3", str(tmp / ".harness" / "bin" / "doctor.py")], cwd=tmp, check=False)
+        combined = (doc.stdout + doc.stderr).lower()
+        assert "scripts/ui-test.sh" in combined, combined
+        assert "java" in combined, combined
+        for forbidden in ("xcodebuild", "swiftlint", "sosumi", "xcode-integration", "swiftui"):
+            assert forbidden not in combined, f"doctor.py leaked '{forbidden}' in android-kotlin project:\n{combined}"
+
+    print("PASS: test_android_stack_pack")
+
+
+def test_android_templates_and_guards() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        fake_bin = tmp / "fakebin"
+        fake_bin.mkdir()
+        proj = tmp / "proj"
+        (proj / "scripts").mkdir(parents=True)
+        (proj / "app" / "src" / "main" / "kotlin").mkdir(parents=True)
+        (proj / "app" / "src" / "test" / "kotlin").mkdir(parents=True)
+        (proj / ".harness").symlink_to(HARNESS_ROOT)
+
+        for name in ("build.sh", "test.sh", "ui-test.sh"):
+            dst = proj / "scripts" / name
+            shutil.copy2(HARNESS_ROOT / "stacks" / "android-kotlin" / "templates" / name, dst)
+            dst.chmod(0o755)
+
+        gradle_log = tmp / "gradlew.log"
+        gradlew = proj / "gradlew"
+        gradlew.write_text(
+            f"#!/usr/bin/env python3\nimport json, sys\nwith open({str(gradle_log)!r}, 'a') as f:\n    f.write(json.dumps(sys.argv[1:]) + '\\n')\n",
+            encoding="utf-8",
+        )
+        gradlew.chmod(0o755)
+
+        mock_java = fake_bin / "java"
+        mock_java.write_text("#!/bin/sh\necho 'openjdk version \"21.0.4\"' >&2\n", encoding="utf-8")
+        mock_java.chmod(0o755)
+
+        mock_adb = fake_bin / "adb"
+        mock_adb.write_text(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = \"devices\" ]; then\n"
+            "  printf 'List of devices attached\\nemulator-5554\\tdevice\\n'\n"
+            "elif [ \"$1\" = \"-s\" ] && [ \"$4\" = \"getprop\" ]; then\n"
+            "  case \"$5\" in\n"
+            "    ro.product.model) echo 'Pixel 9' ;;\n"
+            "    ro.build.version.sdk) echo '35' ;;\n"
+            "  esac\n"
+            "fi\n",
+            encoding="utf-8",
+        )
+        mock_adb.chmod(0o755)
+
+        env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}")
+
+        # Clean Kotlin file passes build + lint-guards
+        main_kt = proj / "app" / "src" / "main" / "kotlin" / "App.kt"
+        main_kt.write_text("package com.example\n\nfun greet(): String = \"hi\"\n", encoding="utf-8")
+        # Suppressions in src/test are ignored by lint-guards (only src/main is scanned)
+        (proj / "app" / "src" / "test" / "kotlin" / "AppTest.kt").write_text(
+            "@Suppress(\"MagicNumber\")\nclass AppTest\n",
+            encoding="utf-8",
+        )
+
+        build_out = run(["scripts/build.sh"], cwd=proj, env=env).stdout
+        assert "ok: build succeeded" in build_out, build_out
+
+        # lint-guards catches @Suppress, @SuppressLint, ktlint-disable, GlobalScope in src/main
+        main_kt.write_text(
+            "@Suppress(\"MagicNumber\")\n@SuppressLint(\"Unused\")\n// ktlint-disable\nval x = GlobalScope\n",
+            encoding="utf-8",
+        )
+        bad_build = run(["scripts/build.sh"], cwd=proj, env=env, check=False)
+        assert bad_build.returncode != 0
+        for expected in ("ktlint-disable", "@SuppressLint", "@Suppress", "GlobalScope"):
+            assert expected in bad_build.stdout, bad_build.stdout
+
+        # Restore clean file and test test.sh + ui-test.sh modes
+        main_kt.write_text("package com.example\n\nfun greet(): String = \"hi\"\n", encoding="utf-8")
+        gradle_log.unlink()
+
+        run(["scripts/test.sh"], cwd=proj, env=env)
+        run(["scripts/test.sh", "--build-only"], cwd=proj, env=env)
+        run(["scripts/ui-test.sh"], cwd=proj, env=env)
+        run(["scripts/ui-test.sh", "--only", "HomeUiTest"], cwd=proj, env=env)
+        inst_out = run(
+            ["scripts/ui-test.sh", "--instrumented", "--only", "HomeUiTest"],
+            cwd=proj,
+            env=dict(env, UI_TEST_RUNNER_PACKAGE="com.example.ui"),
+        ).stdout
+        assert "Pixel 9" in inst_out and "API 35" in inst_out, inst_out
+
+        calls = [json.loads(line) for line in gradle_log.read_text(encoding="utf-8").splitlines()]
+        assert calls == [
+            ["testDebugUnitTest", "--console=plain"],
+            ["compileDebugUnitTestKotlin", "--console=plain"],
+            ["testDebugUnitTest", "--tests", "*UiTest*", "--console=plain"],
+            ["testDebugUnitTest", "--tests", "*HomeUiTest*", "--console=plain"],
+            [
+                "connectedDebugAndroidTest",
+                "-Pandroid.testInstrumentationRunnerArguments.class=com.example.ui.HomeUiTest",
+                "--console=plain",
+            ],
+        ], calls
+
+    print("PASS: test_android_templates_and_guards")
+
+
+def test_multi_stack_preflight_chaining() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        fake_harness = tmp / "harness"
+        shutil.copytree(
+            HARNESS_ROOT,
+            fake_harness,
+            ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc"),
+        )
+        for sname, cmd in (("stack-a", "echo a"), ("stack-b", "echo b")):
+            sdir = fake_harness / "stacks" / sname
+            sdir.mkdir(parents=True, exist_ok=True)
+            (sdir / "stack.json").write_text(
+                json.dumps({"schemaVersion": 1, "name": sname, "reviewPreflight": cmd}) + "\n",
+                encoding="utf-8",
+            )
+        proj = tmp / "proj"
+        proj.mkdir()
+        (proj / "harness.json").write_text(
+            json.dumps({"schemaVersion": 1, "projectName": "Multi", "stacks": ["stack-a", "stack-b"]}) + "\n",
+            encoding="utf-8",
+        )
+        env = dict(os.environ, HARNESS_PROJECT_ROOT=str(proj))
+        out = run(["python3", str(fake_harness / "bin" / "harness-config.py"), "shell-env"], cwd=proj, env=env).stdout
+        assert "(echo a) && (echo b)" in out, out
+
+    print("PASS: test_multi_stack_preflight_chaining")
 
 
 def test_arbiter_py_unit() -> None:
@@ -720,6 +945,9 @@ def main() -> int:
     test_syntax()
     test_stack_none_isolation()
     test_ios_stack_pack()
+    test_android_stack_pack()
+    test_android_templates_and_guards()
+    test_multi_stack_preflight_chaining()
     test_arbiter_py_unit()
     test_vendored_update_lifecycle()
     test_run_plan_end_to_end()

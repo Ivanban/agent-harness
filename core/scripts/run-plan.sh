@@ -75,6 +75,8 @@ notify() { # title message
         t=$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')
         m=$(printf '%s' "$2" | sed 's/\\/\\\\/g; s/"/\\"/g')
         osascript -e "display notification \"$m\" with title \"$p: $t\" sound name \"Glass\"" >/dev/null 2>&1 || true
+    elif command -v notify-send >/dev/null 2>&1; then
+        notify-send "$PROJECT_NAME: $1" "$2" >/dev/null 2>&1 || true
     fi
     if [ -n "${NTFY_TOPIC:-}" ]; then
         curl -s -H "Title: $PROJECT_NAME: $1" -d "$2" "https://ntfy.sh/$NTFY_TOPIC" >/dev/null 2>&1 || true

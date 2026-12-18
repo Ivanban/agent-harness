@@ -148,7 +148,7 @@ def load_merged_config(
     stack_skill_configs: list[dict[str, Any]] = []
     role_tools: dict[str, list[str]] = {"planner": [], "reviewer": []}
     tool_vars: dict[str, str] = {}
-    review_preflight: str = ""
+    review_preflights: list[str] = []
     stack_manifests: dict[str, dict[str, Any]] = {}
 
     rel_harness = os.path.relpath(harness_dir, project_root).replace(os.sep, "/")
@@ -172,7 +172,7 @@ def load_merged_config(
         agent_plugins.extend(sm.get("agentPlugins", []))
         prerequisites.extend(sm.get("prerequisites", []))
         if sm.get("reviewPreflight"):
-            review_preflight = sm["reviewPreflight"]
+            review_preflights.append(str(sm["reviewPreflight"]))
         for role in ("planner", "reviewer"):
             role_tools[role].extend((sm.get("roleTools") or {}).get(role, []))
         for var_name, var_val in (sm.get("toolVars") or {}).items():
@@ -195,6 +195,14 @@ def load_merged_config(
         mcp_servers[name] = dict(cfg)
     for disabled in project.get("disabledMcpServers", []):
         mcp_servers.pop(disabled, None)
+
+    unique_preflights = dedupe(review_preflights)
+    if len(unique_preflights) == 1:
+        review_preflight = unique_preflights[0]
+    elif len(unique_preflights) > 1:
+        review_preflight = " && ".join(f"({cmd})" for cmd in unique_preflights)
+    else:
+        review_preflight = ""
 
     if "reviewPreflight" in project:
         review_preflight = project["reviewPreflight"] or ""

@@ -44,9 +44,9 @@ def to_claude_path(pattern: str) -> str:
 def to_opencode_path(pattern: str) -> str:
     p = pattern.lstrip("/")
     if p.startswith("**/"):
-        return f"*{p[3:]}"
+        p = p[3:]
     if p.endswith("/**"):
-        return f"*{p[:-2]}*"
+        p = f"{p[:-2]}*"
     return f"*{p}"
 
 

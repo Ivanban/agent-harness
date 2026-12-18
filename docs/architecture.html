@@ -1,0 +1,1529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agent Harness — Visual Process &amp; Architecture Map</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --content: #f1f5f9;
+      --border: #cbd5e1;
+      --card-border: #e2e8f0;
+      --fg: #0f172a;
+      --muted: #475569;
+      --code: #1e293b;
+      --primary: #2563eb;
+      --primary-fg: #ffffff;
+      --success: #16a34a;
+      --warning: #d97706;
+      --error: #dc2626;
+      --chart-1: #0284c7; /* Human */
+      --chart-2: #7c3aed; /* Claude Code */
+      --chart-3: #059669; /* OpenCode */
+      --chart-4: #475569; /* Harness Script */
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: #0b1120;
+        --card: #111827;
+        --content: #1e293b;
+        --border: #334155;
+        --card-border: #1f2937;
+        --fg: #f1f5f9;
+        --muted: #94a3b8;
+        --code: #e2e8f0;
+        --primary: #3b82f6;
+        --primary-fg: #ffffff;
+        --success: #22c55e;
+        --warning: #f59e0b;
+        --error: #f87171;
+        --chart-1: #38bdf8;
+        --chart-2: #a78bfa;
+        --chart-3: #34d399;
+        --chart-4: #94a3b8;
+        --shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+      }
+    }
+
+    :root[data-theme="dark"] {
+      --bg: #0b1120;
+      --card: #111827;
+      --content: #1e293b;
+      --border: #334155;
+      --card-border: #1f2937;
+      --fg: #f1f5f9;
+      --muted: #94a3b8;
+      --code: #e2e8f0;
+      --primary: #3b82f6;
+      --primary-fg: #ffffff;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --error: #f87171;
+      --chart-1: #38bdf8;
+      --chart-2: #a78bfa;
+      --chart-3: #34d399;
+      --chart-4: #94a3b8;
+      --shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    code, .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    .container {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 20px 16px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    @media (min-width: 640px) {
+      .container { padding: 24px 24px 40px; }
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: var(--shadow);
+    }
+
+    .header {
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .header-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .title-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 650;
+      letter-spacing: -0.015em;
+    }
+
+    h2 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 650;
+    }
+
+    h3 {
+      margin: 0;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    p { margin: 0; }
+
+    .subtitle {
+      margin-top: 4px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .subtitle code {
+      color: var(--code);
+      font-size: 12px;
+      background: var(--content);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
+    .pill {
+      font-size: 12px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--content);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+
+    .header-right {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      background: var(--content);
+      border: 1px solid var(--border);
+      color: var(--fg);
+    }
+
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 999px;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    .btn {
+      appearance: none;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--content);
+      color: var(--fg);
+      transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+      white-space: nowrap;
+    }
+
+    .btn:hover {
+      border-color: var(--primary);
+    }
+
+    .btn-sm {
+      font-size: 12px;
+      padding: 5px 10px;
+    }
+
+    .btn[aria-selected="true"],
+    .btn[aria-pressed="true"],
+    .btn.is-active {
+      background: var(--primary);
+      color: var(--primary-fg);
+      border-color: var(--primary);
+    }
+
+    .tabs {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      overflow-x: auto;
+      padding-top: 12px;
+      border-top: 1px solid var(--card-border);
+    }
+
+    .hidden { display: none !important; }
+
+    .section-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .scenario-bar {
+      padding: 14px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .scenario-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .scenario-caption {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .scenario-buttons {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+    }
+
+    .flow-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 16px;
+      align-items: start;
+    }
+
+    @media (min-width: 1120px) {
+      .flow-grid {
+        grid-template-columns: minmax(0, 8fr) minmax(300px, 4fr);
+      }
+    }
+
+    .loops-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 16px;
+    }
+
+    @media (min-width: 1024px) {
+      .loops-grid {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    .diagram-card {
+      padding: 16px;
+      overflow-x: auto;
+    }
+
+    .diagram-card svg {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .inspector {
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .inspector-head {
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--card-border);
+    }
+
+    .inspector-badge {
+      display: inline-block;
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 5px;
+      background: var(--content);
+      border: 1px solid var(--border);
+      color: var(--primary);
+    }
+
+    .inspector-title {
+      margin-top: 6px;
+      font-size: 16px;
+      font-weight: 650;
+    }
+
+    .inspector-summary {
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.55;
+    }
+
+    .detail-box {
+      padding: 11px 13px;
+      border-radius: 8px;
+      background: var(--content);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .detail-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+
+    .detail-box ul {
+      margin: 0;
+      padding-left: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      font-size: 12.5px;
+    }
+
+    .detail-code {
+      font-size: 12px;
+      color: var(--code);
+      word-break: break-word;
+    }
+
+    .file-chips {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding-top: 2px;
+    }
+
+    .file-chip {
+      font-size: 12px;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: var(--content);
+      border: 1px solid var(--border);
+      color: var(--code);
+    }
+
+    /* Table */
+    .roles-card {
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .roles-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .filter-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      min-width: 820px;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 13px;
+    }
+
+    th {
+      padding: 10px 10px 10px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+
+    td {
+      padding: 12px 12px 12px 0;
+      border-bottom: 1px solid var(--card-border);
+      vertical-align: top;
+    }
+
+    td code {
+      font-size: 12px;
+      background: var(--content);
+      padding: 1px 4px;
+      border-radius: 4px;
+      color: var(--code);
+    }
+
+    .muted { color: var(--muted); }
+
+    .verify-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px;
+      margin-top: 10px;
+    }
+
+    .verify-card {
+      padding: 12px;
+      border-radius: 8px;
+      background: var(--content);
+      border: 1px solid var(--border);
+      font-size: 12.5px;
+    }
+
+    .verify-card .verify-title {
+      font-weight: 700;
+      color: var(--primary);
+      margin-bottom: 4px;
+    }
+
+    .verify-card .verify-title.warn {
+      color: var(--warning);
+    }
+
+    /* SVG interactions */
+    .svg-node {
+      cursor: pointer;
+      transition: opacity 0.18s ease, filter 0.18s ease;
+    }
+    .svg-node:hover .node-border {
+      stroke-width: 2.5;
+    }
+    .svg-node.is-selected .node-border {
+      stroke-width: 3;
+      filter: drop-shadow(0 0 6px var(--primary));
+    }
+    .svg-node.is-dimmed {
+      opacity: 0.22;
+    }
+    .svg-edge {
+      transition: opacity 0.18s ease, stroke-width 0.18s ease;
+    }
+    .svg-edge.is-dimmed {
+      opacity: 0.14;
+    }
+    .svg-edge.is-highlighted {
+      stroke-width: 2.6;
+    }
+    svg text {
+      user-select: none;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    svg text.mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <!-- Header -->
+    <header class="card header">
+      <div class="header-top">
+        <div>
+          <div class="title-row">
+            <h1>Agent Harness — How Everything Works</h1>
+            <span class="pill mono">spec-driven multi-agent pipeline</span>
+          </div>
+          <p class="subtitle">
+            Humans own product specs (<code>docs/spec/</code>) and QA verification.
+            <code>scripts/run-plan.sh</code> orchestrates isolated AI roles under hard file &amp; shell boundaries.
+          </p>
+        </div>
+
+        <div class="header-right">
+          <div class="legend">
+            <span class="legend-item"><span class="dot" style="background: var(--chart-1)"></span>Human</span>
+            <span class="legend-item"><span class="dot" style="background: var(--chart-2)"></span>Claude Code</span>
+            <span class="legend-item"><span class="dot" style="background: var(--chart-3)"></span>OpenCode</span>
+            <span class="legend-item"><span class="dot" style="background: var(--chart-4)"></span>Harness Script</span>
+            <span class="legend-item"><span class="dot" style="background: var(--warning)"></span>Gate / Branch</span>
+          </div>
+          <button id="theme-toggle" class="btn btn-sm" type="button" title="Toggle light/dark theme">
+            Theme: Auto
+          </button>
+        </div>
+      </div>
+
+      <nav class="tabs" role="tablist" aria-label="Diagram views">
+        <button class="btn tab-btn" role="tab" aria-selected="true" data-tab="flow">1. End-to-End Lifecycle</button>
+        <button class="btn tab-btn" role="tab" aria-selected="false" data-tab="loops">2. Task Loop &amp; Spec Arbiter</button>
+        <button class="btn tab-btn" role="tab" aria-selected="false" data-tab="roles">3. Roles &amp; Guardrails Matrix</button>
+        <button class="btn tab-btn" role="tab" aria-selected="false" data-tab="config">4. Config, Sync &amp; State Map</button>
+      </nav>
+    </header>
+
+    <!-- ===================================================================== -->
+    <!-- TAB 1: END-TO-END LIFECYCLE                                           -->
+    <!-- ===================================================================== -->
+    <section id="panel-flow" class="tab-panel section-stack">
+      <div class="card scenario-bar">
+        <div class="scenario-top">
+          <h3>Trace a Scenario (click any box below to inspect details)</h3>
+          <span id="scenario-caption" class="scenario-caption">
+            Showing the complete harness pipeline — click a scenario to spotlight a specific path.
+          </span>
+        </div>
+        <div class="scenario-buttons">
+          <button class="btn btn-sm scenario-btn" aria-pressed="true" data-scenario="all">Full Map</button>
+          <button class="btn btn-sm scenario-btn" aria-pressed="false" data-scenario="happy">Happy Path</button>
+          <button class="btn btn-sm scenario-btn" aria-pressed="false" data-scenario="question">Blocking Question &amp; Arbiter</button>
+          <button class="btn btn-sm scenario-btn" aria-pressed="false" data-scenario="review-fix">Review Fix Loop</button>
+          <button class="btn btn-sm scenario-btn" aria-pressed="false" data-scenario="qa-round">QA Fail &amp; Resume Loop</button>
+          <button class="btn btn-sm scenario-btn" aria-pressed="false" data-scenario="spike">Spike Gate</button>
+        </div>
+      </div>
+
+      <div class="flow-grid">
+        <div class="card diagram-card">
+          <svg id="lifecycle-svg" viewBox="0 0 980 676" style="min-width: 820px" role="img" aria-label="Agent Harness End-to-End Process Diagram">
+            <defs>
+              <marker id="arr-muted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--muted)" />
+              </marker>
+              <marker id="arr-primary" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--primary)" />
+              </marker>
+              <marker id="arr-warn" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--warning)" />
+              </marker>
+              <marker id="arr-err" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--error)" />
+              </marker>
+              <marker id="arr-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--success)" />
+              </marker>
+            </defs>
+
+            <!-- Background Phase Bands -->
+            <rect x="14" y="14" width="212" height="275" rx="12" fill="var(--content)" stroke="var(--border)" stroke-dasharray="5 4" />
+            <text x="28" y="36" fill="var(--muted)" font-size="12" font-weight="600">BRANCH: main</text>
+
+            <rect x="242" y="14" width="724" height="456" rx="12" fill="var(--content)" stroke="var(--border)" stroke-dasharray="5 4" />
+            <text x="258" y="36" fill="var(--muted)" font-size="12" font-weight="600">BRANCH: auto/YYYYMMDD-HHMM (created by run-plan.sh)</text>
+
+            <rect x="14" y="516" width="712" height="146" rx="12" fill="var(--content)" stroke="var(--border)" stroke-dasharray="5 4" />
+            <text x="28" y="538" fill="var(--muted)" font-size="12" font-weight="600">QUESTION TRIAGE SUBSYSTEM (triggered from Plan, Execute, Review, QA, or manual answer)</text>
+
+            <rect x="742" y="516" width="224" height="146" rx="12" fill="var(--content)" stroke="var(--border)" stroke-dasharray="5 4" />
+            <text x="756" y="538" fill="var(--muted)" font-size="12" font-weight="600">BACK ON main</text>
+
+            <!-- EDGES -->
+            <path class="svg-edge" data-edge="design-plan" d="M 210 105 L 266 105" fill="none" stroke="var(--muted)" stroke-width="1.8" marker-end="url(#arr-muted)" />
+            <text x="238" y="96" text-anchor="middle" fill="var(--muted)" font-size="12">spec</text>
+
+            <path class="svg-edge" data-edge="plan-gate" d="M 464 105 L 512 105" fill="none" stroke="var(--muted)" stroke-width="1.8" marker-end="url(#arr-muted)" />
+
+            <path class="svg-edge" data-edge="gate-exec" d="M 672 105 L 728 105" fill="none" stroke="var(--success)" stroke-width="1.8" marker-end="url(#arr-ok)" />
+            <text x="700" y="96" text-anchor="middle" fill="var(--success)" font-size="12">OK</text>
+
+            <path class="svg-edge" data-edge="exec-check" d="M 840 160 L 840 206" fill="none" stroke="var(--muted)" stroke-width="1.8" marker-end="url(#arr-muted)" />
+
+            <path class="svg-edge" data-edge="check-loop" d="M 946 250 L 958 250 L 958 115 L 948 115" fill="none" stroke="var(--primary)" stroke-width="1.8" marker-end="url(#arr-primary)" />
+            <text x="954" y="185" text-anchor="end" fill="var(--primary)" font-size="12">next</text>
+
+            <path class="svg-edge" data-edge="check-spike" d="M 734 250 L 674 250" fill="none" stroke="var(--warning)" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-warn)" />
+            <text x="713" y="268" text-anchor="middle" fill="var(--warning)" font-size="12">spike</text>
+
+            <path class="svg-edge" data-edge="spike-exec" d="M 592 206 L 592 182 L 780 182 L 780 162" fill="none" stroke="var(--warning)" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arr-warn)" />
+
+            <path class="svg-edge" data-edge="check-review" d="M 840 296 L 840 352" fill="none" stroke="var(--success)" stroke-width="1.8" marker-end="url(#arr-ok)" />
+            <text x="850" y="330" fill="var(--success)" font-size="12">0 pending</text>
+
+            <path class="svg-edge" data-edge="review-fix" d="M 734 388 L 692 388 L 692 135 L 728 135" fill="none" stroke="var(--error)" stroke-width="1.8" marker-end="url(#arr-err)" />
+            <text x="684" y="328" text-anchor="end" fill="var(--error)" font-size="12">VERDICT: fix</text>
+            <text x="684" y="344" text-anchor="end" fill="var(--muted)" font-size="12">(writes fix tasks)</text>
+
+            <path class="svg-edge" data-edge="review-qa" d="M 734 422 L 502 422" fill="none" stroke="var(--success)" stroke-width="1.8" marker-end="url(#arr-ok)" />
+            <text x="615" y="413" text-anchor="middle" fill="var(--success)" font-size="12">VERDICT: pass</text>
+
+            <path class="svg-edge" data-edge="qa-triage" d="M 380 352 L 380 298" fill="none" stroke="var(--warning)" stroke-width="1.8" marker-end="url(#arr-warn)" />
+            <text x="390" y="330" fill="var(--warning)" font-size="12">Fail / comment</text>
+
+            <path class="svg-edge" data-edge="triage-exec" d="M 464 250 L 494 250 L 494 166 L 758 166 L 758 162" fill="none" stroke="var(--warning)" stroke-width="1.8" marker-end="url(#arr-warn)" />
+            <text x="486" y="190" text-anchor="end" fill="var(--warning)" font-size="12">fix tasks</text>
+
+            <path class="svg-edge" data-edge="qa-merge" d="M 488 454 L 488 494 L 854 494 L 854 556" fill="none" stroke="var(--success)" stroke-width="2" marker-end="url(#arr-ok)" />
+            <text x="676" y="486" text-anchor="middle" fill="var(--success)" font-size="12">All Pass / Accepted / N/A (no comments)</text>
+
+            <circle cx="264" cy="470" r="4" fill="var(--warning)" />
+            <path class="svg-edge" data-edge="any-arbiter" d="M 264 474 L 264 494 L 136 494 L 136 556" fill="none" stroke="var(--warning)" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-warn)" />
+            <text x="20" y="486" fill="var(--warning)" font-size="12">Blocking QUESTIONS.md (any stage)</text>
+
+            <path class="svg-edge" data-edge="arbiter-applier" d="M 244 602 L 290 602" fill="none" stroke="var(--muted)" stroke-width="1.8" marker-end="url(#arr-muted)" />
+            <path class="svg-edge" data-edge="applier-resume" d="M 490 602 L 530 602" fill="none" stroke="var(--muted)" stroke-width="1.8" marker-end="url(#arr-muted)" />
+
+            <!-- NODES -->
+            <g class="svg-node" data-node="setup" transform="translate(28, 192)">
+              <rect class="node-border" width="182" height="82" rx="10" fill="var(--card)" stroke="var(--chart-4)" stroke-width="1.8" />
+              <rect width="182" height="82" rx="10" fill="var(--chart-4)" fill-opacity="0.10" pointer-events="none" />
+              <text x="12" y="24" fill="var(--chart-4)" font-size="12" font-weight="700">0. SETUP &amp; SYNC</text>
+              <text x="12" y="44" fill="var(--fg)" font-size="13" font-weight="600">init.sh + sync.py</text>
+              <text x="12" y="64" class="mono" fill="var(--muted)" font-size="12">.harness/ &amp; harness.json</text>
+            </g>
+
+            <g class="svg-node" data-node="design" transform="translate(28, 56)">
+              <rect class="node-border" width="182" height="102" rx="10" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.8" />
+              <rect width="182" height="102" rx="10" fill="var(--chart-1)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--chart-1)" font-size="12" font-weight="700">1. DESIGN (HUMAN)</text>
+              <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">Write / Update Specs</text>
+              <text x="12" y="66" class="mono" fill="var(--muted)" font-size="12">docs/spec/*.md</text>
+              <text x="12" y="84" class="mono" fill="var(--muted)" font-size="12">design-brief.md (opt)</text>
+            </g>
+
+            <g class="svg-node" data-node="plan" transform="translate(268, 56)">
+              <rect class="node-border" width="196" height="102" rx="10" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.8" />
+              <rect width="196" height="102" rx="10" fill="var(--chart-2)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--chart-2)" font-size="12" font-weight="700">2. PLAN (CLAUDE)</text>
+              <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">run-plan.sh plan</text>
+              <text x="12" y="66" class="mono" fill="var(--muted)" font-size="12">PLAN.md + tasks/pending/</text>
+              <text x="12" y="84" class="mono" fill="var(--muted)" font-size="12">planning/qa/*.md</text>
+            </g>
+
+            <g class="svg-node" data-node="plan-gate" transform="translate(514, 62)">
+              <rect class="node-border" width="158" height="88" rx="10" fill="var(--card)" stroke="var(--warning)" stroke-width="1.8" />
+              <rect width="158" height="88" rx="10" fill="var(--warning)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--warning)" font-size="12" font-weight="700">APPROVAL GATE</text>
+              <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">Human Reviews Plan</text>
+              <text x="12" y="66" fill="var(--muted)" font-size="12">or AUTO_APPROVE=1</text>
+            </g>
+
+            <g class="svg-node" data-node="execute" transform="translate(734, 56)">
+              <rect class="node-border" width="212" height="102" rx="10" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.8" />
+              <rect width="212" height="102" rx="10" fill="var(--chart-3)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--chart-3)" font-size="12" font-weight="700">3. EXECUTE (OPENCODE)</text>
+              <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">Executor / Tester</text>
+              <text x="12" y="66" fill="var(--muted)" font-size="12">1 task / fresh session</text>
+              <text x="12" y="84" fill="var(--muted)" font-size="12">dep order + escalation</text>
+            </g>
+
+            <g class="svg-node" data-node="check-commit" transform="translate(734, 208)">
+              <rect class="node-border" width="212" height="88" rx="10" fill="var(--card)" stroke="var(--chart-4)" stroke-width="1.8" />
+              <rect width="212" height="88" rx="10" fill="var(--chart-4)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--chart-4)" font-size="12" font-weight="700">SCRIPTED GATES</text>
+              <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">check.sh + Auto-Commit</text>
+              <text x="12" y="66" fill="var(--muted)" font-size="12">paths, handover, build/test</text>
+            </g>
+
+            <g class="svg-node" data-node="spike" transform="translate(514, 208)">
+              <rect class="node-border" width="158" height="88" rx="10" fill="var(--card)" stroke="var(--warning)" stroke-width="1.8" />
+              <rect width="158" height="88" rx="10" fill="var(--warning)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--warning)" font-size="12" font-weight="700">SPIKE GATE</text>
+              <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">Pause Execute</text>
+              <text x="12" y="66" fill="var(--muted)" font-size="12">Verify spike QA first</text>
+            </g>
+
+            <g class="svg-node" data-node="review" transform="translate(734, 354)">
+              <rect class="node-border" width="212" height="100" rx="10" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.8" />
+              <rect width="212" height="100" rx="10" fill="var(--chart-2)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--chart-2)" font-size="12" font-weight="700">4. REVIEW (CLAUDE)</text>
+              <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">Reviewer Audit Gate</text>
+              <text x="12" y="66" fill="var(--muted)" font-size="12">spec diff, previews, risks</text>
+              <text x="12" y="84" class="mono" fill="var(--muted)" font-size="12">pass | fix | needs-dev</text>
+            </g>
+
+            <g class="svg-node" data-node="qa" transform="translate(290, 354)">
+              <rect class="node-border" width="210" height="100" rx="10" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.8" />
+              <rect width="210" height="100" rx="10" fill="var(--chart-1)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--chart-1)" font-size="12" font-weight="700">5. MANUAL QA (HUMAN)</text>
+              <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">Test Build &amp; Run qa</text>
+              <text x="12" y="66" class="mono" fill="var(--muted)" font-size="12">Pass / Fail / Accepted</text>
+              <text x="12" y="84" class="mono" fill="var(--muted)" font-size="12">scripts/run-plan.sh qa</text>
+            </g>
+
+            <g class="svg-node" data-node="qa-triage" transform="translate(268, 208)">
+              <rect class="node-border" width="196" height="88" rx="10" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.8" />
+              <rect width="196" height="88" rx="10" fill="var(--chart-2)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--chart-2)" font-size="12" font-weight="700">5b. QA FIX PLANNER</text>
+              <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">Fails → Fix Tasks</text>
+              <text x="12" y="66" class="mono" fill="var(--muted)" font-size="12">round N+1 / qa --resume</text>
+            </g>
+
+            <g class="svg-node" data-node="arbiter" transform="translate(28, 558)">
+              <rect class="node-border" width="216" height="88" rx="10" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.8" />
+              <rect width="216" height="88" rx="10" fill="var(--chart-2)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--chart-2)" font-size="12" font-weight="700">SPEC ARBITER (READ-ONLY)</text>
+              <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">Triage Blocking Question</text>
+              <text x="12" y="66" class="mono" fill="var(--muted)" font-size="12">resolved vs needs-human</text>
+            </g>
+
+            <g class="svg-node" data-node="applier" transform="translate(292, 558)">
+              <rect class="node-border" width="198" height="88" rx="10" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.8" />
+              <rect width="198" height="88" rx="10" fill="var(--chart-1)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--chart-1)" font-size="12" font-weight="700">HUMAN + SPEC APPLIER</text>
+              <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">[1..N] / [c] / [d] / [s]</text>
+              <text x="12" y="66" fill="var(--muted)" font-size="12">Patches docs/spec &amp; commits</text>
+            </g>
+
+            <g class="svg-node" data-node="answer" transform="translate(532, 558)">
+              <rect class="node-border" width="180" height="88" rx="10" fill="var(--card)" stroke="var(--chart-4)" stroke-width="1.8" />
+              <rect width="180" height="88" rx="10" fill="var(--chart-4)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--chart-4)" font-size="12" font-weight="700">BATCH SWEEP</text>
+              <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">run-plan.sh answer</text>
+              <text x="12" y="66" fill="var(--muted)" font-size="12">Parked + wording notes</text>
+            </g>
+
+            <g class="svg-node" data-node="merge" transform="translate(756, 558)">
+              <rect class="node-border" width="196" height="88" rx="10" fill="var(--card)" stroke="var(--success)" stroke-width="1.8" />
+              <rect width="196" height="88" rx="10" fill="var(--success)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--success)" font-size="12" font-weight="700">6. MERGE &amp; CLEAN</text>
+              <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">git merge + clean-run</text>
+              <text x="12" y="66" fill="var(--muted)" font-size="12">Archives run.log, wipes tmp</text>
+            </g>
+          </svg>
+        </div>
+
+        <aside id="node-inspector" class="card inspector">
+          <div class="inspector-head">
+            <span id="insp-badge" class="inspector-badge mono">PHASE OVERVIEW</span>
+            <h2 id="insp-title" class="inspector-title">Click any node in the diagram</h2>
+          </div>
+          <p id="insp-summary" class="inspector-summary"></p>
+          <div id="insp-details" class="section-stack" style="gap: 10px"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- TAB 2: TASK LOOP & SPEC ARBITER DEEP DIVE                             -->
+    <!-- ===================================================================== -->
+    <section id="panel-loops" class="tab-panel hidden">
+      <div class="loops-grid">
+        <div class="card diagram-card">
+          <div style="margin-bottom: 12px">
+            <h2>Inside <code class="mono">run_task()</code> — Single Task State Machine</h2>
+            <p class="subtitle">How <code>scripts/run-plan.sh execute</code> runs one pending task from selection to auto-commit or park.</p>
+          </div>
+          <svg viewBox="0 0 580 700" style="min-width: 490px" role="img" aria-label="Single task execution state machine">
+            <defs>
+              <marker id="arr2-m" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--muted)" />
+              </marker>
+              <marker id="arr2-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--success)" />
+              </marker>
+              <marker id="arr2-err" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--error)" />
+              </marker>
+              <marker id="arr2-warn" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--warning)" />
+              </marker>
+            </defs>
+
+            <rect x="64" y="14" width="322" height="58" rx="9" fill="var(--content)" stroke="var(--chart-4)" stroke-width="1.6" />
+            <text x="78" y="36" fill="var(--chart-4)" font-size="12" font-weight="700">1. SCHEDULER: next_task()</text>
+            <text x="78" y="55" fill="var(--fg)" font-size="12">First pending task with all Depends on: in done/</text>
+
+            <line x1="225" y1="72" x2="225" y2="100" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arr2-m)" />
+
+            <rect x="64" y="102" width="322" height="68" rx="9" fill="var(--content)" stroke="var(--chart-3)" stroke-width="1.6" />
+            <text x="78" y="124" fill="var(--chart-3)" font-size="12" font-weight="700">2. FRESH OPENCODE SESSION</text>
+            <text x="78" y="142" fill="var(--fg)" font-size="12">Role: Tester → TESTER_MODEL, else EXECUTOR_MODEL</text>
+            <text x="78" y="159" fill="var(--muted)" font-size="12">Attempt &gt; MAX_ATTEMPTS → ESCALATION_MODEL</text>
+
+            <line x1="225" y1="170" x2="225" y2="198" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arr2-m)" />
+
+            <rect x="64" y="200" width="322" height="62" rx="9" fill="var(--content)" stroke="var(--warning)" stroke-width="1.6" />
+            <text x="78" y="222" fill="var(--warning)" font-size="12" font-weight="700">3. CHECK questions_sum()</text>
+            <text x="78" y="241" fill="var(--fg)" font-size="12">New blocking entry in QUESTIONS.md?</text>
+            <text x="78" y="255" fill="var(--muted)" font-size="12">(Severity: wording is logged &amp; skipped for later)</text>
+
+            <line x1="386" y1="231" x2="420" y2="231" stroke="var(--warning)" stroke-width="1.6" marker-end="url(#arr2-warn)" />
+            <rect x="422" y="198" width="146" height="66" rx="9" fill="var(--content)" stroke="var(--chart-2)" stroke-width="1.6" />
+            <text x="434" y="220" fill="var(--chart-2)" font-size="12" font-weight="700">Spec Arbiter</text>
+            <text x="434" y="238" fill="var(--fg)" font-size="12">Resolved → retry</text>
+            <text x="434" y="254" fill="var(--muted)" font-size="12">Skip → park()</text>
+
+            <line x1="225" y1="262" x2="225" y2="292" stroke="var(--success)" stroke-width="1.6" marker-end="url(#arr2-ok)" />
+            <text x="235" y="282" fill="var(--success)" font-size="12">No new blockers</text>
+
+            <rect x="64" y="294" width="322" height="58" rx="9" fill="var(--content)" stroke="var(--chart-4)" stroke-width="1.6" />
+            <text x="78" y="316" fill="var(--chart-4)" font-size="12" font-weight="700">4. VERIFY PATH BOUNDARIES</text>
+            <text x="78" y="335" fill="var(--fg)" font-size="12">harness-config.py verify-paths &lt;role&gt; &lt;task&gt;</text>
+
+            <line x1="225" y1="352" x2="225" y2="380" stroke="var(--success)" stroke-width="1.6" marker-end="url(#arr2-ok)" />
+
+            <rect x="64" y="382" width="322" height="54" rx="9" fill="var(--content)" stroke="var(--chart-4)" stroke-width="1.6" />
+            <text x="78" y="404" fill="var(--chart-4)" font-size="12" font-weight="700">5. HANDOVER PRESENT</text>
+            <text x="78" y="422" fill="var(--fg)" font-size="12">Task file contains "## Handover" section</text>
+
+            <line x1="225" y1="436" x2="225" y2="464" stroke="var(--success)" stroke-width="1.6" marker-end="url(#arr2-ok)" />
+
+            <rect x="64" y="466" width="322" height="84" rx="9" fill="var(--content)" stroke="var(--chart-4)" stroke-width="1.6" />
+            <text x="78" y="488" fill="var(--chart-4)" font-size="12" font-weight="700">6. CHECK.SH (+ UI-TEST.SH)</text>
+            <text x="78" y="507" fill="var(--fg)" font-size="12">sync --check + 4k token budget + build.sh + test.sh</text>
+            <text x="78" y="524" fill="var(--muted)" font-size="12">• Deferred tests → check.sh --build-only</text>
+            <text x="78" y="541" fill="var(--muted)" font-size="12">• ui-test (Suite) → ui-test.sh --only Suite</text>
+
+            <!-- Fail loop on LEFT margin -->
+            <path d="M 64 323 L 34 323" fill="none" stroke="var(--error)" stroke-width="1.5" stroke-dasharray="4 3" />
+            <path d="M 64 409 L 34 409" fill="none" stroke="var(--error)" stroke-width="1.5" stroke-dasharray="4 3" />
+            <path d="M 64 508 L 34 508 L 34 136 L 62 136" fill="none" stroke="var(--error)" stroke-width="1.8" marker-end="url(#arr2-err)" />
+            <text x="20" y="340" text-anchor="middle" fill="var(--error)" font-size="12" font-weight="600" transform="rotate(-90 20 340)">Fail → retry with feedback</text>
+
+            <!-- Exhausted attempts -->
+            <path d="M 386 508 L 495 508 L 495 582" fill="none" stroke="var(--error)" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arr2-err)" />
+            <text x="495" y="498" text-anchor="middle" fill="var(--error)" font-size="12">after escalation</text>
+            <rect x="422" y="584" width="146" height="96" rx="9" fill="var(--content)" stroke="var(--error)" stroke-width="1.6" />
+            <text x="434" y="604" fill="var(--error)" font-size="12" font-weight="700">MAX EXHAUSTED</text>
+            <text x="434" y="622" fill="var(--fg)" font-size="12">Notify Human:</text>
+            <text x="434" y="639" class="mono" fill="var(--muted)" font-size="12">[Enter] retry</text>
+            <text x="434" y="655" class="mono" fill="var(--muted)" font-size="12">[s] park &amp; skip</text>
+            <text x="434" y="671" class="mono" fill="var(--muted)" font-size="12">[q] park &amp; stop</text>
+
+            <line x1="225" y1="550" x2="225" y2="584" stroke="var(--success)" stroke-width="1.8" marker-end="url(#arr2-ok)" />
+            <text x="235" y="572" fill="var(--success)" font-size="12">All checks pass</text>
+
+            <rect x="64" y="586" width="322" height="92" rx="9" fill="var(--content)" stroke="var(--success)" stroke-width="1.8" />
+            <rect x="64" y="586" width="322" height="92" rx="9" fill="var(--success)" fill-opacity="0.10" />
+            <text x="78" y="608" fill="var(--success)" font-size="12" font-weight="700">7. AUTO-COMMIT &amp; ADVANCE</text>
+            <text x="78" y="627" fill="var(--fg)" font-size="12">git mv task → planning/tasks/done/ &amp; git commit</text>
+            <text x="78" y="645" fill="var(--muted)" font-size="12">status.tsv = done • If spike → stop execute</text>
+            <text x="78" y="663" fill="var(--muted)" font-size="12">When 0 pending remain → auto-run review()</text>
+          </svg>
+        </div>
+
+        <div class="card diagram-card">
+          <div style="margin-bottom: 12px">
+            <h2>Spec Arbiter &amp; Spec Applier — Question Resolution</h2>
+            <p class="subtitle">Filters false blockers silently and keeps all product decisions strictly human-approved (<code>bin/arbiter.py</code>).</p>
+          </div>
+          <svg viewBox="0 0 540 690" style="min-width: 460px" role="img" aria-label="Spec Arbiter and Spec Applier decision flow">
+            <defs>
+              <marker id="arr3-m" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--muted)" />
+              </marker>
+              <marker id="arr3-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--success)" />
+              </marker>
+              <marker id="arr3-warn" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--warning)" />
+              </marker>
+              <marker id="arr3-p" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--primary)" />
+              </marker>
+            </defs>
+
+            <rect x="20" y="14" width="500" height="62" rx="9" fill="var(--content)" stroke="var(--warning)" stroke-width="1.6" />
+            <text x="34" y="36" fill="var(--warning)" font-size="12" font-weight="700">ENTRY: NEW ENTRY IN planning/QUESTIONS.md</text>
+            <text x="34" y="55" fill="var(--fg)" font-size="12">Raised by Planner, Executor, Tester, or Reviewer</text>
+
+            <path d="M 140 76 L 140 112" fill="none" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arr3-m)" />
+            <path d="M 380 76 L 380 112" fill="none" stroke="var(--warning)" stroke-width="1.6" marker-end="url(#arr3-warn)" />
+
+            <rect x="20" y="114" width="230" height="82" rx="9" fill="var(--content)" stroke="var(--border)" stroke-width="1.6" />
+            <text x="34" y="136" fill="var(--muted)" font-size="12" font-weight="700">Severity: wording</text>
+            <text x="34" y="155" fill="var(--fg)" font-size="12">Does NOT interrupt the run.</text>
+            <text x="34" y="172" fill="var(--muted)" font-size="12">Accumulates for batch sweep:</text>
+            <text x="34" y="187" class="mono" fill="var(--primary)" font-size="12">run-plan.sh answer [a]</text>
+
+            <rect x="270" y="114" width="250" height="96" rx="9" fill="var(--content)" stroke="var(--chart-2)" stroke-width="1.8" />
+            <rect x="270" y="114" width="250" height="96" rx="9" fill="var(--chart-2)" fill-opacity="0.10" />
+            <text x="284" y="136" fill="var(--chart-2)" font-size="12" font-weight="700">SPEC ARBITER (READ-ONLY)</text>
+            <text x="284" y="155" fill="var(--fg)" font-size="12">Claude Code (Read, Grep, Glob)</text>
+            <text x="284" y="172" fill="var(--muted)" font-size="12">Checks specs, boards, design-brief,</text>
+            <text x="284" y="188" fill="var(--muted)" font-size="12">DECISIONS.md + verify-tree guard</text>
+
+            <path d="M 325 210 L 325 232 L 135 232 L 135 258" fill="none" stroke="var(--success)" stroke-width="1.8" marker-end="url(#arr3-ok)" />
+            <text x="150" y="226" fill="var(--success)" font-size="12" font-weight="600">VERDICT: resolved</text>
+
+            <path d="M 420 210 L 420 258" fill="none" stroke="var(--warning)" stroke-width="1.8" marker-end="url(#arr3-warn)" />
+            <text x="428" y="242" fill="var(--warning)" font-size="12" font-weight="600">needs-human</text>
+
+            <rect x="20" y="260" width="230" height="106" rx="9" fill="var(--content)" stroke="var(--success)" stroke-width="1.8" />
+            <rect x="20" y="260" width="230" height="106" rx="9" fill="var(--success)" fill-opacity="0.10" />
+            <text x="34" y="282" fill="var(--success)" font-size="12" font-weight="700">FALSE BLOCKER RESOLVED</text>
+            <text x="34" y="301" fill="var(--fg)" font-size="12">Quoted verbatim from existing</text>
+            <text x="34" y="317" fill="var(--fg)" font-size="12">spec / brief / DECISIONS.md.</text>
+            <text x="34" y="336" fill="var(--muted)" font-size="12">• Removes question silently</text>
+            <text x="34" y="352" fill="var(--muted)" font-size="12">• Retries agent w/ citation</text>
+
+            <rect x="270" y="260" width="250" height="106" rx="9" fill="var(--content)" stroke="var(--chart-1)" stroke-width="1.8" />
+            <rect x="270" y="260" width="250" height="106" rx="9" fill="var(--chart-1)" fill-opacity="0.10" />
+            <text x="284" y="282" fill="var(--chart-1)" font-size="12" font-weight="700">INTERACTIVE HUMAN PROMPT</text>
+            <text x="284" y="301" fill="var(--fg)" font-size="12">Arbiter drafts Option 1..N +</text>
+            <text x="284" y="317" fill="var(--fg)" font-size="12">tradeoffs &amp; exact spec patches.</text>
+            <text x="284" y="336" fill="var(--muted)" font-size="12">(No TTY? Auto-parks task for</text>
+            <text x="284" y="352" class="mono" fill="var(--muted)" font-size="12">scripts/run-plan.sh answer)</text>
+
+            <path d="M 395 366 L 395 398" fill="none" stroke="var(--primary)" stroke-width="1.6" marker-end="url(#arr3-p)" />
+
+            <rect x="20" y="400" width="500" height="62" rx="9" fill="var(--content)" stroke="var(--chart-2)" stroke-width="1.6" />
+            <text x="34" y="422" class="mono" fill="var(--chart-2)" font-size="12" font-weight="700">[1..N] APPLY OPTION → SPEC APPLIER (Claude, no shell)</text>
+            <text x="34" y="441" fill="var(--fg)" font-size="12">Patches target spec + DECISIONS.md (if ruling), removes question,</text>
+            <text x="34" y="455" fill="var(--muted)" font-size="12">commits only diff since snapshot-tree, resumes task keeping WIP.</text>
+
+            <rect x="20" y="474" width="500" height="58" rx="9" fill="var(--content)" stroke="var(--chart-1)" stroke-width="1.6" />
+            <text x="34" y="496" class="mono" fill="var(--chart-1)" font-size="12" font-weight="700">[c] COPY BRIEF FOR DESIGN CHAT</text>
+            <text x="34" y="515" fill="var(--fg)" font-size="12">Copies synced brief (incl. spec commits since base) → edit &amp; Enter.</text>
+
+            <rect x="20" y="544" width="500" height="58" rx="9" fill="var(--content)" stroke="var(--chart-2)" stroke-width="1.6" />
+            <text x="34" y="566" class="mono" fill="var(--chart-2)" font-size="12" font-weight="700">[d] DISCUSS IN INLINE CLAUDE (spec-editor-settings)</text>
+            <text x="34" y="585" fill="var(--fg)" font-size="12">Interactive chat right in terminal → agrees &amp; patches → auto-commits.</text>
+
+            <rect x="20" y="614" width="500" height="58" rx="9" fill="var(--content)" stroke="var(--border)" stroke-width="1.6" />
+            <text x="34" y="636" class="mono" fill="var(--muted)" font-size="12" font-weight="700">[s] SKIP &amp; PARK  /  [q] STOP RUN</text>
+            <text x="34" y="655" fill="var(--fg)" font-size="12">Commits QUESTIONS.md, stashes WIP, continues independent tasks (or exits).</text>
+          </svg>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- TAB 3: ROLES & GUARDRAILS MATRIX                                      -->
+    <!-- ===================================================================== -->
+    <section id="panel-roles" class="tab-panel hidden">
+      <div class="card roles-card">
+        <div class="roles-head">
+          <div>
+            <h2>8 Roles, Runners &amp; Hard Permission Boundaries</h2>
+            <p class="subtitle">
+              Defense in depth: every automated role is constrained both <em>at runtime</em> (tool settings) and <em>after execution</em> (<code>verify-paths</code> / <code>verify-tree</code>).
+            </p>
+          </div>
+          <div class="filter-group">
+            <button class="btn btn-sm role-filter is-active" data-filter="all">All (8)</button>
+            <button class="btn btn-sm role-filter" data-filter="claude">Claude Code</button>
+            <button class="btn btn-sm role-filter" data-filter="opencode">OpenCode</button>
+            <button class="btn btn-sm role-filter" data-filter="human">Human</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Role</th>
+                <th>Runner &amp; Model</th>
+                <th>Allowed Tools / Writes</th>
+                <th>Hard-Denied / Never Does</th>
+                <th>Enforcement Layer</th>
+              </tr>
+            </thead>
+            <tbody id="roles-tbody">
+              <tr data-runner="human">
+                <td><strong><span class="dot" style="background: var(--chart-1); margin-right: 6px"></span>Designer</strong></td>
+                <td class="muted">Human + strong chat model</td>
+                <td>Writes <code>docs/spec/</code>, <code>docs/design/</code>, optional <code>planning/run/design-brief.md</code></td>
+                <td class="muted">Does not write production code</td>
+                <td class="mono muted" style="font-size: 12px">Human workflow</td>
+              </tr>
+              <tr data-runner="claude">
+                <td><strong><span class="dot" style="background: var(--chart-2); margin-right: 6px"></span>Planner</strong></td>
+                <td>Claude Code<br/><span class="mono muted" style="font-size: 12px">PLANNER_MODEL</span></td>
+                <td>Read, Grep, Glob, Write, Edit + stack docs MCP. Writes <code>planning/**</code> only (PLAN, pending tasks, QA file, QUESTIONS).</td>
+                <td class="muted">No Bash/shell. Never edits source code, specs, or harness files. Never makes design decisions.</td>
+                <td class="mono muted" style="font-size: 12px">.claude/automation-settings.json<br/>verify-paths planner_reviewer</td>
+              </tr>
+              <tr data-runner="opencode">
+                <td><strong><span class="dot" style="background: var(--chart-3); margin-right: 6px"></span>Executor</strong></td>
+                <td>OpenCode (80 steps)<br/><span class="mono muted" style="font-size: 12px">EXECUTOR_MODEL → ESCALATION_MODEL</span></td>
+                <td>Implements 1 task in fresh session. Edits listed source files, task <code>## Handover</code>, appends <code>QUESTIONS.md</code>. Runs <code>scripts/build.sh</code>.</td>
+                <td class="muted">No git commit/push/reset/log/show. Denied: <code>docs/spec/**</code>, <code>.harness/**</code>, <code>scripts/**</code>, <code>done/**</code>, <code>PLAN.md</code>, underlying build tools.</td>
+                <td class="mono muted" style="font-size: 12px">opencode.json + .opencode/agents/executor.md<br/>verify-paths executor</td>
+              </tr>
+              <tr data-runner="opencode">
+                <td><strong><span class="dot" style="background: var(--chart-3); margin-right: 6px"></span>Tester</strong></td>
+                <td>OpenCode (60 steps)<br/><span class="mono muted" style="font-size: 12px">TESTER_MODEL → ESCALATION_MODEL</span></td>
+                <td>Separate session. Writes &amp; runs unit/UI tests from spec rules only. Edits ONLY <code>testPaths</code>, active task file, and <code>QUESTIONS.md</code>.</td>
+                <td class="muted">Default-deny edit (<code>*</code>). Never edits production code. Never reads function bodies (unit) or alters expected values for bugs.</td>
+                <td class="mono muted" style="font-size: 12px">opencode.json + .opencode/agents/tester.md<br/>verify-paths tester</td>
+              </tr>
+              <tr data-runner="claude">
+                <td><strong><span class="dot" style="background: var(--chart-2); margin-right: 6px"></span>Reviewer</strong></td>
+                <td>Claude Code<br/><span class="mono muted" style="font-size: 12px">REVIEWER_MODEL</span></td>
+                <td>Read, Grep, Glob, Write, Edit, read-only <code>git diff/log/show</code> + stack preview/docs MCPs. Writes review report, fix tasks, QA additions, questions.</td>
+                <td class="muted">Never edits production code or specs. Does not re-run <code>check.sh</code>/<code>ui-test.sh</code> (reads logs produced by script).</td>
+                <td class="mono muted" style="font-size: 12px">.claude/automation-settings.json<br/>verify-paths planner_reviewer</td>
+              </tr>
+              <tr data-runner="claude">
+                <td><strong><span class="dot" style="background: var(--chart-2); margin-right: 6px"></span>Spec Arbiter</strong></td>
+                <td>Claude Code<br/><span class="mono muted" style="font-size: 12px">ARBITER_MODEL (default REVIEWER_MODEL)</span></td>
+                <td>Strictly read-only (<code>Read,Grep,Glob</code>). Evaluates 1 blocking question, checks existing specs/brief/DECISIONS, drafts options.</td>
+                <td class="muted">No Write, Edit, or Bash. Never modifies any file. Never invents product decisions.</td>
+                <td class="mono muted" style="font-size: 12px">--allowedTools Read,Grep,Glob<br/>arbiter.py snapshot/verify-tree</td>
+              </tr>
+              <tr data-runner="claude">
+                <td><strong><span class="dot" style="background: var(--chart-2); margin-right: 6px"></span>Spec Applier</strong></td>
+                <td>Claude Code<br/><span class="mono muted" style="font-size: 12px">ARBITER_MODEL</span></td>
+                <td>Runs ONLY after human approves <code>[1..N]</code>, <code>[a]</code>, or <code>[d]</code>. Applies exact patch + cleans <code>QUESTIONS.md</code>.</td>
+                <td class="muted">Shell completely denied (<code>Bash(*)</code>). Never touches code, tests, or unapproved files.</td>
+                <td class="mono muted" style="font-size: 12px">.claude/spec-editor-settings.json<br/>commit_approved_changes (snapshot diff)</td>
+              </tr>
+              <tr data-runner="human">
+                <td><strong><span class="dot" style="background: var(--chart-1); margin-right: 6px"></span>Verifier</strong></td>
+                <td class="muted">Human developer</td>
+                <td>Approves plans &amp; options, tests spike/manual QA in real target environment, marks Pass/Fail/Accepted/N/A, merges to <code>main</code>.</td>
+                <td class="muted">—</td>
+                <td class="mono muted" style="font-size: 12px">Final authority</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div style="padding-top: 12px; border-top: 1px solid var(--card-border)">
+          <h3>Task <code class="mono">Verification:</code> Modes (How Each Task Routes Through the Pipeline)</h3>
+          <div class="verify-grid">
+            <div class="verify-card">
+              <div class="verify-title mono">unit / unit (tests: N)</div>
+              <p class="muted">Pure logic paired with a separate <code>Role: Tester</code> task. Deferred form runs <code>check.sh --build-only</code> until the paired Tester runs.</p>
+            </div>
+            <div class="verify-card">
+              <div class="verify-title mono">ui-test / ui-test (Suite)</div>
+              <p class="muted">Runs <code>scripts/ui-test.sh --only Suite</code> during task execution; Review always runs the full UI test suite as the regression gate.</p>
+            </div>
+            <div class="verify-card">
+              <div class="verify-title mono">preview / build-only</div>
+              <p class="muted"><code>preview</code> is audited visually by Reviewer via the stack's preview tool. <code>build-only</code> is pure wiring/glue checked by compiler &amp; linters.</p>
+            </div>
+            <div class="verify-card">
+              <div class="verify-title warn mono">device / manual / spike</div>
+              <p class="muted">Checked in the QA file by Human. <code>spike (&lt;qa&gt;)</code> commits and immediately halts <code>execute</code> until Human validates before dependent tasks run.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- TAB 4: CONFIG, SYNC & FILE ARCHITECTURE                               -->
+    <!-- ===================================================================== -->
+    <section id="panel-config" class="tab-panel hidden">
+      <div class="card diagram-card" style="padding: 20px">
+        <div style="margin-bottom: 14px">
+          <h2>Vendoring, Config Compilation &amp; Project File Ownership</h2>
+          <p class="subtitle">
+            How <code>agent-harness</code> lives inside any consuming project without Git submodules, and what <code>sync.py</code> / <code>check.sh</code> keep locked in sync.
+          </p>
+        </div>
+
+        <svg viewBox="0 0 1020 440" style="min-width: 820px" role="img" aria-label="Config and file generation architecture">
+          <defs>
+            <marker id="arr4-m" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--muted)" />
+            </marker>
+            <marker id="arr4-p" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--primary)" />
+            </marker>
+          </defs>
+
+          <text x="20" y="24" fill="var(--muted)" font-size="12" font-weight="700">1. SOURCES (VERSIONED)</text>
+
+          <rect x="20" y="38" width="276" height="122" rx="10" fill="var(--content)" stroke="var(--chart-4)" stroke-width="1.6" />
+          <text x="34" y="60" fill="var(--chart-4)" font-size="12" font-weight="700">VENDORED .harness/</text>
+          <text x="34" y="80" class="mono" fill="var(--fg)" font-size="12">.harness/bin/*.py, init.sh</text>
+          <text x="34" y="98" class="mono" fill="var(--fg)" font-size="12">.harness/core/{AGENTS,docs,scripts}</text>
+          <text x="34" y="116" class="mono" fill="var(--fg)" font-size="12">.harness/stacks/&lt;active&gt;/</text>
+          <text x="34" y="136" class="mono" fill="var(--muted)" font-size="12">.vendored.json (SHA-256 lock)</text>
+
+          <rect x="20" y="178" width="276" height="118" rx="10" fill="var(--content)" stroke="var(--chart-1)" stroke-width="1.6" />
+          <text x="34" y="200" fill="var(--chart-1)" font-size="12" font-weight="700">PROJECT-OWNED FILES</text>
+          <text x="34" y="220" class="mono" fill="var(--fg)" font-size="12">harness.json (single manifest)</text>
+          <text x="34" y="238" class="mono" fill="var(--fg)" font-size="12">scripts/build.sh &amp; test.sh</text>
+          <text x="34" y="256" class="mono" fill="var(--fg)" font-size="12">scripts/automation.env</text>
+          <text x="34" y="274" class="mono" fill="var(--fg)" font-size="12">docs/spec/ &amp; docs/*-rules.md</text>
+
+          <rect x="20" y="314" width="276" height="106" rx="10" fill="var(--content)" stroke="var(--border)" stroke-width="1.6" stroke-dasharray="4 3" />
+          <text x="34" y="336" fill="var(--muted)" font-size="12" font-weight="700">UPSTREAM HARNESS REPO</text>
+          <text x="34" y="356" fill="var(--fg)" font-size="12">Updated via scripts/update-harness.sh</text>
+          <text x="34" y="375" class="mono" fill="var(--muted)" font-size="12">--status | --ref --pin</text>
+          <text x="34" y="393" class="mono" fill="var(--muted)" font-size="12">--local  | --export &lt;dir&gt;</text>
+
+          <path d="M 18 366 L 8 366 L 8 98 L 18 98" fill="none" stroke="var(--muted)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr4-m)" />
+
+          <text x="352" y="24" fill="var(--muted)" font-size="12" font-weight="700">2. MERGE &amp; COMPILE</text>
+
+          <path d="M 296 100 L 350 150" fill="none" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arr4-m)" />
+          <path d="M 296 236 L 350 186" fill="none" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arr4-m)" />
+
+          <rect x="352" y="114" width="222" height="114" rx="10" fill="var(--content)" stroke="var(--primary)" stroke-width="2" />
+          <rect x="352" y="114" width="222" height="114" rx="10" fill="var(--primary)" fill-opacity="0.10" />
+          <text x="366" y="138" fill="var(--primary)" font-size="12" font-weight="700">harness-config.py + sync.py</text>
+          <text x="366" y="159" fill="var(--fg)" font-size="12">Merges stack.json defaults</text>
+          <text x="366" y="176" fill="var(--fg)" font-size="12">+ harness.json overrides.</text>
+          <text x="366" y="198" fill="var(--muted)" font-size="12">Verified on every check.sh</text>
+          <text x="366" y="214" class="mono" fill="var(--muted)" font-size="12">(sync.py --check = 0 drift)</text>
+
+          <rect x="352" y="264" width="222" height="90" rx="10" fill="var(--content)" stroke="var(--chart-4)" stroke-width="1.6" />
+          <text x="366" y="286" fill="var(--chart-4)" font-size="12" font-weight="700">doctor.py &amp; check.sh</text>
+          <text x="366" y="306" fill="var(--fg)" font-size="12">• Checks CLI, MCPs, skills</text>
+          <text x="366" y="324" fill="var(--fg)" font-size="12">• 4,000-token context budget</text>
+          <text x="366" y="342" fill="var(--fg)" font-size="12">• Integrity vs .vendored.json</text>
+
+          <path d="M 574 144 L 626 90" fill="none" stroke="var(--primary)" stroke-width="1.6" marker-end="url(#arr4-p)" />
+          <path d="M 574 171 L 626 198" fill="none" stroke="var(--primary)" stroke-width="1.6" marker-end="url(#arr4-p)" />
+          <path d="M 574 198 L 626 302" fill="none" stroke="var(--primary)" stroke-width="1.6" marker-end="url(#arr4-p)" />
+
+          <text x="628" y="24" fill="var(--muted)" font-size="12" font-weight="700">3. GENERATED CONFIGS &amp; RUNTIME STATE</text>
+
+          <rect x="628" y="38" width="372" height="106" rx="10" fill="var(--content)" stroke="var(--chart-2)" stroke-width="1.6" />
+          <text x="642" y="60" fill="var(--chart-2)" font-size="12" font-weight="700">CLAUDE CODE &amp; ROOT RULES (GENERATED)</text>
+          <text x="642" y="80" class="mono" fill="var(--fg)" font-size="12">AGENTS.md &amp; CLAUDE.md (@AGENTS.md)</text>
+          <text x="642" y="98" class="mono" fill="var(--fg)" font-size="12">.claude/{settings,automation,spec-editor}.json</text>
+          <text x="642" y="116" class="mono" fill="var(--fg)" font-size="12">.mcp.json + .claude/skills → ../.agents/skills</text>
+          <text x="642" y="134" fill="var(--muted)" font-size="12">Committed; checked for drift on every run</text>
+
+          <rect x="628" y="156" width="372" height="92" rx="10" fill="var(--content)" stroke="var(--chart-3)" stroke-width="1.6" />
+          <text x="642" y="178" fill="var(--chart-3)" font-size="12" font-weight="700">OPENCODE &amp; WRAPPERS (GENERATED)</text>
+          <text x="642" y="198" class="mono" fill="var(--fg)" font-size="12">opencode.json + .opencode/agents/{executor,tester}</text>
+          <text x="642" y="216" class="mono" fill="var(--fg)" font-size="12">scripts/{run-plan,check,follow-log,clean-run,update}</text>
+          <text x="642" y="234" fill="var(--muted)" font-size="12">Thin wrappers delegating into .harness/</text>
+
+          <rect x="628" y="260" width="372" height="160" rx="10" fill="var(--content)" stroke="var(--warning)" stroke-width="1.6" />
+          <text x="642" y="282" fill="var(--warning)" font-size="12" font-weight="700">PLANNING WORKSPACE (COMMITTED vs GITIGNORED)</text>
+          <text x="642" y="303" fill="var(--fg)" font-size="12" font-weight="600">Committed on auto/* branch:</text>
+          <text x="642" y="321" class="mono" fill="var(--muted)" font-size="12">planning/{PLAN.md, QUESTIONS.md}</text>
+          <text x="642" y="338" class="mono" fill="var(--muted)" font-size="12">planning/{tasks/pending, tasks/done, qa, reviews}/</text>
+          <text x="642" y="362" fill="var(--fg)" font-size="12" font-weight="600">Gitignored (planning/run/ — wiped by clean-run.sh):</text>
+          <text x="642" y="380" class="mono" fill="var(--muted)" font-size="12">run.log (archived), logs/*, arbiter/*, status.tsv</text>
+          <text x="642" y="397" class="mono" fill="var(--muted)" font-size="12">base-*, review-round, qa-round, design-brief.md</text>
+        </svg>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    const NODES = {
+      setup: {
+        badge: 'STAGE 0 • HARNESS SCRIPT',
+        title: 'Setup, Vendoring & Config Sync',
+        summary: 'Bootstraps any new or existing repo without Git submodules. Vendors active stacks into .harness/ with SHA-256 checksums and generates all agent configs from harness.json + stack.json.',
+        command: 'init.sh --stack <name|none>  •  scripts/update-harness.sh  •  python3 .harness/bin/doctor.py',
+        runner: 'Shell / Python stdlib (no pip dependencies)',
+        inputs: ['harness.json (project manifest)', '.harness/stacks/<name>/stack.json', 'core/AGENTS.md & templates'],
+        outputs: ['.harness/.vendored.json', 'AGENTS.md, CLAUDE.md, .mcp.json', '.claude/*.json, opencode.json, .opencode/agents/*.md', 'Thin wrappers in scripts/*.sh'],
+        notes: 'scripts/check.sh runs sync.py --check on every task so generated configs can never drift silently.',
+        files: ['bin/init.sh', 'bin/sync.py', 'bin/update.py', 'bin/harness-config.py', 'bin/doctor.py']
+      },
+      design: {
+        badge: 'STAGE 1 • HUMAN + DESIGN CHAT',
+        title: 'Product Design & Spec Authoring',
+        summary: 'Humans own product decisions. Write or update feature specs with immutable numbered rule IDs, worked examples, and optional UI design boards on main before launching automation.',
+        command: 'Commit spec updates on main',
+        runner: 'Human + strong model in chat (never writes production code)',
+        inputs: ['Product requirements & user goals', '.harness/core/docs/DOC-FORMAT.md'],
+        outputs: ['docs/spec/*.md (numbered rules & examples)', 'docs/design/* (optional UI boards)', 'planning/run/design-brief.md (optional 10–20 line phase "why", gitignored)'],
+        notes: 'Specs are immutable truth during automated runs. design-brief.md gives Planner and Spec Arbiter the rationale without bloating DECISIONS.md.',
+        files: ['core/docs/DOC-FORMAT.md', 'README.md']
+      },
+      plan: {
+        badge: 'STAGE 2 • CLAUDE CODE (PLANNER)',
+        title: 'Task Decomposition & QA Authoring',
+        summary: 'Creates branch auto/YYYYMMDD-HHMM (from clean main), records base commit, and runs Planner (no Bash tool) to break specs into small 2–4 file tasks, paired Tester tasks, and a spec-derived QA checklist.',
+        command: 'scripts/run-plan.sh plan "<phase>: <specs, rule IDs, out of scope>"',
+        runner: 'Claude Code (PLANNER_MODEL) — Read, Grep, Glob, Write, Edit + stack docs MCP (no shell)',
+        inputs: ['docs/spec/*.md', 'planning/run/design-brief.md (if present)', 'AGENTS.md + stack/project rules', 'TASK-FORMAT.md & QA-FORMAT.md'],
+        outputs: ['planning/PLAN.md (with QA: pointer)', 'planning/tasks/pending/00N-*.md (rules quoted verbatim)', 'planning/qa/<N>-<topic>.md', 'planning/QUESTIONS.md (if spec gaps exist)'],
+        notes: 'Script enforces verify_changed_paths planner_reviewer, commits the plan, triggers Spec Arbiter if questions were added (auto-retrying Planner once if resolved), and validates spike/deferred-test/QA references.',
+        files: ['core/scripts/run-plan.sh (plan)', 'core/docs/AUTOMATION.md', 'core/docs/TASK-FORMAT.md']
+      },
+      'plan-gate': {
+        badge: 'GATE • HUMAN CHECKPOINT #1',
+        title: 'Plan Approval Gate',
+        summary: 'Stops after planning so you can inspect planning/PLAN.md, task granularity, dependencies, and the QA file before spending execution tokens — unless AUTO_APPROVE_PLAN=1 in scripts/automation.env.',
+        command: 'Review planning/PLAN.md → scripts/run-plan.sh execute',
+        runner: 'Human (or bypassed when AUTO_APPROVE_PLAN=1)',
+        inputs: ['planning/PLAN.md', 'planning/tasks/pending/*.md', 'planning/qa/*.md'],
+        outputs: ['Approval to begin automated execution (or manual edits to plan/tasks)'],
+        notes: 'Also blocks early if device/manual tasks lack a QA file, spike tasks lack a spike QA file, or deferred-test tasks do not point to a pending Tester task.',
+        files: ['core/scripts/run-plan.sh', 'core/templates/automation.env']
+      },
+      execute: {
+        badge: 'STAGE 3 • OPENCODE (EXECUTOR / TESTER)',
+        title: 'Task Execution Loop (Fresh Session per Task)',
+        summary: 'Picks the first pending task whose Depends on: IDs are all in planning/tasks/done/. Runs Executor or Tester in a clean OpenCode session with strict context hygiene (no git history, no PLAN.md, no done/ tasks).',
+        command: 'scripts/run-plan.sh execute',
+        runner: 'OpenCode: EXECUTOR_MODEL (80 steps) or TESTER_MODEL (60 steps); escalates to ESCALATION_MODEL after MAX_ATTEMPTS',
+        inputs: ['AGENTS.md + stack/project rules (≤ 4k token budget)', 'Active task file (with quoted spec rules)', 'Optional Skills: listed in task'],
+        outputs: ['Production code (Executor) or test files only (Tester)', '## Handover appended to task file', 'Optional QUESTIONS.md entry (blocking or wording)'],
+        notes: 'Tester runs in a separate session from Executor: unit testers read public declarations only (never bodies); UI testers read view structure/identifiers only. Never alter expected values to match buggy code.',
+        files: ['core/scripts/run-plan.sh (execute, run_task)', 'core/AGENTS.md', 'bin/sync.py']
+      },
+      'check-commit': {
+        badge: 'STAGE 3b • SCRIPTED GATES',
+        title: 'Automated Verification & Auto-Commit',
+        summary: 'After every agent attempt, run-plan.sh (never the agent) checks questions, file path boundaries, handover presence, sync drift, context budget, build/linters, unit tests, and scoped UI tests — then commits and moves the task to done/.',
+        command: 'verify_changed_paths → check.sh [--build-only] → ui-test.sh [--only Suite] → git commit',
+        runner: 'Shell + Python (harness-config.py, check.sh)',
+        inputs: ['Working tree diff', 'Active task Verification: header'],
+        outputs: ['Commit on auto/* moving task to planning/tasks/done/', 'planning/run/status.tsv updated', 'Failure feedback log passed into next retry attempt'],
+        notes: 'If MAX_ATTEMPTS + escalation fail (or OpenCode crashes), notifies human: [Enter] retry, [s] park & skip, [q] park & stop. When 0 pending tasks remain, automatically triggers Review.',
+        files: ['core/scripts/check.sh', 'core/scripts/run-plan.sh (run_task)', 'bin/harness-config.py']
+      },
+      spike: {
+        badge: 'GATE • HUMAN CHECKPOINT #4',
+        title: 'Spike Validation Gate',
+        summary: 'When a task has Verification: spike (<qa-file>), execute commits the spike and immediately stops before running dependent tasks so you can validate platform/integration assumptions in the real environment.',
+        command: 'Validate spike QA file → scripts/run-plan.sh execute',
+        runner: 'Human verifier',
+        inputs: ['Committed spike code', 'Spike QA file (planning/qa/<task>-<topic>.md)'],
+        outputs: ['Decision to continue execute, or update specs/plan before continuing'],
+        notes: 'Prevents building an entire feature on unvalidated platform assumptions.',
+        files: ['core/scripts/run-plan.sh (execute)', 'core/docs/TASK-FORMAT.md']
+      },
+      review: {
+        badge: 'STAGE 4 • CLAUDE CODE (REVIEWER)',
+        title: 'Final Code & Spec Review Gate',
+        summary: 'Runs automatically when pending tasks hit 0 (or manually via review [--redo|--full]). Script runs preflight, check.sh, and full ui-test.sh first, then Reviewer audits the diff against every spec rule, renders stack previews, disposes handover Risks, and checks QA coverage.',
+        command: 'scripts/run-plan.sh review [--redo|--full]',
+        runner: 'Claude Code (REVIEWER_MODEL, stronger than Executor) — read-only git + stack preview/docs MCPs',
+        inputs: ['Base commit..HEAD diff', 'Scripted check.sh & ui-test.sh logs', 'All done/ task handovers & QA file'],
+        outputs: ['planning/reviews/YYYY-MM-DD-auto-review-<tag>.md', 'VERDICT: pass → QA ready / Ready to merge', 'VERDICT: fix → writes fix tasks & loops to execute (up to MAX_REVIEW_ROUNDS)', 'VERDICT: needs-developer → triggers Spec Arbiter / notifies human'],
+        notes: 'Round 1 reviews the entire branch; later fix rounds and post-QA reviews scope only to fix commits since the previous review.',
+        files: ['core/scripts/run-plan.sh (review)', 'core/docs/AUTOMATION.md', 'stacks/<name>/automation.md']
+      },
+      qa: {
+        badge: 'STAGE 5 • HUMAN CHECKPOINT #5',
+        title: 'Manual QA Verification',
+        summary: 'You test the built app in your real target environment using the plan QA file and fill in the last Results table: Pass, Fail, Accepted, or N/A. Any comment on a Pass or N/A row is treated as an actionable finding too.',
+        command: 'Fill Results table → scripts/run-plan.sh qa',
+        runner: 'Human verifier + bin/qa-results.py parser',
+        inputs: ['Built app/service in target QA environment', 'planning/qa/<N>-<topic>.md'],
+        outputs: ['Auto-commits your QA table edits', 'If 0 Fails & 0 comments → Ready to merge!', 'Otherwise → launches QA Fix Planner (round N+1)'],
+        notes: 'If a Fail needs a spec change first, update docs/spec/ on the auto/* branch and prefix What you saw with "Spec updated YYYY-MM-DD (<rule IDs>): ...".',
+        files: ['core/scripts/run-plan.sh (qa)', 'core/docs/QA-FORMAT.md', 'bin/qa-results.py']
+      },
+      'qa-triage': {
+        badge: 'STAGE 5b • CLAUDE CODE (PLANNER)',
+        title: 'QA Failure Triage & Fix Rounds',
+        summary: 'Planner inspects every Fail and comment, writes fix tasks in pending/ for bugs or updated specs, logs blocking questions for unannotated spec gaps, and appends "## Results, round N+1" to the QA file.',
+        command: 'scripts/run-plan.sh qa  •  scripts/run-plan.sh qa --resume',
+        runner: 'Claude Code (PLANNER_MODEL) + Spec Arbiter if questions raised',
+        inputs: ['QA file failed rows & comments', 'Updated specs & current code'],
+        outputs: ['Fix tasks in planning/tasks/pending/', 'Appended ### Fix tasks after QA round N in PLAN.md', 'New ## Results, round N+1 table in QA file'],
+        notes: 'Resets review-round to 0 so the next review runs as a focused Fix round. If Planner raises questions and you resolve them via Spec Arbiter, qa --resume runs automatically (once) to add the remaining fix tasks.',
+        files: ['core/scripts/run-plan.sh (qa, qa_resume)', 'core/docs/AUTOMATION.md']
+      },
+      arbiter: {
+        badge: 'SUBSYSTEM • CLAUDE CODE (READ-ONLY)',
+        title: 'Spec Arbiter (False-Blocker Filter)',
+        summary: 'Triggers automatically whenever a new blocking question appears in QUESTIONS.md. Strictly read-only (verified with SHA-256 tree snapshot). Checks if existing specs, design boards, design-brief.md, or DECISIONS.md already answer it verbatim.',
+        command: 'Auto-invoked by triage_questions() or scripts/run-plan.sh answer',
+        runner: 'Claude Code (ARBITER_MODEL) — Read, Grep, Glob ONLY',
+        inputs: ['Single blocking question from QUESTIONS.md', 'Active task, design-brief.md, relevant specs & DECISIONS.md section'],
+        outputs: ['planning/run/arbiter/<tag>.md', 'VERDICT: resolved → removes false blocker silently & retries agent', 'VERDICT: needs-human → context summary + Option 1..N with exact spec patches'],
+        notes: 'Strict librarian boundary: never invents or extrapolates product behavior. Fail-safe parser downgrades resolved to needs-human if Citation/Answer is missing.',
+        files: ['bin/arbiter.py', 'core/scripts/run-plan.sh (run_arbiter_for_question)', 'core/docs/AUTOMATION.md']
+      },
+      applier: {
+        badge: 'SUBSYSTEM • HUMAN + SPEC APPLIER',
+        title: 'Interactive Resolution & Spec Applier',
+        summary: 'When the Arbiter returns needs-human, the terminal presents structured choices. Choosing [1..N] runs the Spec Applier (shell disabled) to apply only your approved patch, commit only files changed since snapshot-tree, and immediately resume the paused task.',
+        command: '[1..N] apply  •  [c] Design Chat brief  •  [d] inline Claude  •  [s] park  •  [q] stop',
+        runner: 'Human + Claude Code (ARBITER_MODEL, .claude/spec-editor-settings.json, Bash(*) denied)',
+        inputs: ['Arbiter report & your selected option / discussion'],
+        outputs: ['Targeted commit on docs/spec/ (+ DECISIONS.md for permanent rulings)', 'Answered entry removed from planning/QUESTIONS.md', 'Task resumes keeping existing WIP edits'],
+        notes: 'In non-interactive (unattended) runs without a TTY, blocked tasks are automatically parked so independent tasks can still complete.',
+        files: ['core/scripts/run-plan.sh (resolve_question_interactive, apply_spec_option)', 'bin/arbiter.py']
+      },
+      answer: {
+        badge: 'COMMAND • BATCH SWEEP',
+        title: 'Batch Question & Wording Sweep',
+        summary: 'Standalone command to resolve all parked blocking questions (through the same Spec Arbiter flow) and apply all accumulated non-blocking "Severity: wording" spec notes in one sweep before merging.',
+        command: 'scripts/run-plan.sh answer',
+        runner: 'Shell + Spec Arbiter + Spec Applier + Human',
+        inputs: ['Open blocking & wording entries in planning/QUESTIONS.md'],
+        outputs: ['Committed spec updates & cleaned QUESTIONS.md', 'Prints remaining counts and next step (execute)'],
+        notes: 'Wording-only notes never interrupt automated runs; run-plan.sh reminds you whenever wording notes are waiting.',
+        files: ['core/scripts/run-plan.sh (answer)', 'bin/arbiter.py']
+      },
+      merge: {
+        badge: 'STAGE 6 • HUMAN CHECKPOINT #6',
+        title: 'Merge to Main & Clean Run State',
+        summary: 'Once QA passes (and any wording notes are swept), merge the auto/* branch into main and run clean-run.sh to archive timing logs and remove transient run state.',
+        command: 'git checkout main && git merge auto/... && scripts/clean-run.sh',
+        runner: 'Human + core/scripts/clean-run.sh',
+        inputs: ['Clean main working tree after merge'],
+        outputs: ['planning/run/archive/<date>-<branch>/run.log (preserved)', 'Deletes logs/, arbiter/, status.tsv, round counters, design-brief.md'],
+        notes: 'Every ~10 tasks or major feature, do a Periodic Harness Review: check token budget, turn recurring Handover Risks into linters, and prune obsolete rules.',
+        files: ['core/scripts/clean-run.sh', 'README.md']
+      }
+    };
+
+    const SCENARIOS = {
+      all: {
+        caption: 'Showing the complete harness pipeline — click any scenario to spotlight a specific path.',
+        nodes: null,
+        edges: null
+      },
+      happy: {
+        caption: 'Happy Path: Design specs on main → Plan → Approve → Execute all tasks cleanly → Review passes → Manual QA passes → Merge & Clean.',
+        nodes: ['design', 'plan', 'plan-gate', 'execute', 'check-commit', 'review', 'qa', 'merge'],
+        edges: ['design-plan', 'plan-gate', 'gate-exec', 'exec-check', 'check-loop', 'check-review', 'review-qa', 'qa-merge']
+      },
+      question: {
+        caption: 'Blocking Question: Any agent logs a blocker in QUESTIONS.md → Read-only Spec Arbiter resolves false blockers silently OR asks Human ([1..N] Spec Applier / [c] / [d] / [s]) → answer sweeps parked + wording notes.',
+        nodes: ['plan', 'execute', 'review', 'qa-triage', 'arbiter', 'applier', 'answer'],
+        edges: ['any-arbiter', 'arbiter-applier', 'applier-resume']
+      },
+      'review-fix': {
+        caption: 'Review Fix Loop: Reviewer finds blocker/major spec defects → writes fix tasks & outputs VERDICT: fix → script automatically re-runs Execute → Fix-round Review (up to MAX_REVIEW_ROUNDS).',
+        nodes: ['execute', 'check-commit', 'review'],
+        edges: ['exec-check', 'check-loop', 'check-review', 'review-fix']
+      },
+      'qa-round': {
+        caption: 'QA Fix Round: Human logs Fail or comment on Pass/N/A → run-plan.sh qa runs Planner to create fix tasks & Results round N+1 (or qa --resume after answers) → Execute → Fix-round Review → re-test QA.',
+        nodes: ['qa', 'qa-triage', 'execute', 'check-commit', 'review'],
+        edges: ['qa-triage', 'triage-exec', 'exec-check', 'check-review', 'review-qa']
+      },
+      spike: {
+        caption: 'Spike Gate: A Verification: spike task commits and immediately halts execute so Human validates risky platform assumptions before dependent tasks start.',
+        nodes: ['plan', 'execute', 'check-commit', 'spike'],
+        edges: ['exec-check', 'check-spike', 'spike-exec']
+      }
+    };
+
+    // Theme toggle (auto -> dark -> light -> auto)
+    const themeBtn = document.getElementById('theme-toggle');
+    const themeModes = ['auto', 'dark', 'light'];
+    let themeIdx = 0;
+
+    function applyTheme(mode) {
+      if (mode === 'auto') {
+        document.documentElement.removeAttribute('data-theme');
+        themeBtn.textContent = 'Theme: Auto';
+      } else {
+        document.documentElement.setAttribute('data-theme', mode);
+        themeBtn.textContent = mode === 'dark' ? 'Theme: Dark' : 'Theme: Light';
+      }
+    }
+
+    themeBtn.addEventListener('click', () => {
+      themeIdx = (themeIdx + 1) % themeModes.length;
+      applyTheme(themeModes[themeIdx]);
+    });
+
+    // Tab switching
+    const tabButtons = document.querySelectorAll('.tab-btn');
+    const tabPanels = document.querySelectorAll('.tab-panel');
+
+    tabButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.tab;
+        tabButtons.forEach((b) => b.setAttribute('aria-selected', String(b === btn)));
+        tabPanels.forEach((p) => p.classList.toggle('hidden', p.id !== `panel-${target}`));
+      });
+    });
+
+    // Node inspector
+    const svgNodes = document.querySelectorAll('#lifecycle-svg .svg-node');
+    const svgEdges = document.querySelectorAll('#lifecycle-svg .svg-edge');
+    const inspBadge = document.getElementById('insp-badge');
+    const inspTitle = document.getElementById('insp-title');
+    const inspSummary = document.getElementById('insp-summary');
+    const inspDetails = document.getElementById('insp-details');
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    function selectNode(key) {
+      const data = NODES[key];
+      if (!data) return;
+
+      svgNodes.forEach((n) => n.classList.toggle('is-selected', n.dataset.node === key));
+
+      inspBadge.textContent = data.badge;
+      inspTitle.textContent = data.title;
+      inspSummary.textContent = data.summary;
+
+      inspDetails.innerHTML = `
+        <div class="detail-box">
+          <div class="detail-label">Command / Trigger</div>
+          <div class="detail-code mono">${escapeHtml(data.command)}</div>
+        </div>
+        <div class="detail-box">
+          <div class="detail-label">Runner &amp; Authority</div>
+          <div style="font-size: 12.5px">${escapeHtml(data.runner)}</div>
+        </div>
+        <div class="detail-box">
+          <div class="detail-label">Inputs</div>
+          <ul>${data.inputs.map((i) => `<li>${escapeHtml(i)}</li>`).join('')}</ul>
+        </div>
+        <div class="detail-box">
+          <div class="detail-label">Outputs / Transitions</div>
+          <ul>${data.outputs.map((o) => `<li>${escapeHtml(o)}</li>`).join('')}</ul>
+        </div>
+        <div class="detail-box">
+          <div class="detail-label">Key Safeguard / Decision Detail</div>
+          <div class="muted" style="font-size: 12.5px; line-height: 1.5">${escapeHtml(data.notes)}</div>
+        </div>
+        <div class="file-chips">
+          <span class="muted" style="font-size: 12px">Files:</span>
+          ${data.files.map((f) => `<code class="file-chip mono">${escapeHtml(f)}</code>`).join('')}
+        </div>
+      `;
+    }
+
+    svgNodes.forEach((node) => {
+      node.addEventListener('click', () => selectNode(node.dataset.node));
+    });
+
+    // Scenario spotlight
+    const scenarioBtns = document.querySelectorAll('.scenario-btn');
+    const scenarioCaption = document.getElementById('scenario-caption');
+
+    function applyScenario(key) {
+      const sc = SCENARIOS[key];
+      if (!sc) return;
+
+      scenarioBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.scenario === key)));
+      scenarioCaption.textContent = sc.caption;
+
+      svgNodes.forEach((n) => {
+        if (!sc.nodes) {
+          n.classList.remove('is-dimmed');
+        } else {
+          n.classList.toggle('is-dimmed', !sc.nodes.includes(n.dataset.node));
+        }
+      });
+
+      svgEdges.forEach((e) => {
+        if (!sc.edges) {
+          e.classList.remove('is-dimmed', 'is-highlighted');
+        } else {
+          const hit = sc.edges.includes(e.dataset.edge);
+          e.classList.toggle('is-dimmed', !hit);
+          e.classList.toggle('is-highlighted', hit);
+        }
+      });
+    }
+
+    scenarioBtns.forEach((btn) => {
+      btn.addEventListener('click', () => applyScenario(btn.dataset.scenario));
+    });
+
+    // Role filter
+    const roleFilterBtns = document.querySelectorAll('.role-filter');
+    const roleRows = document.querySelectorAll('#roles-tbody tr');
+
+    roleFilterBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const f = btn.dataset.filter;
+        roleFilterBtns.forEach((b) => b.classList.toggle('is-active', b === btn));
+        roleRows.forEach((row) => {
+          row.classList.toggle('hidden', f !== 'all' && row.dataset.runner !== f);
+        });
+      });
+    });
+
+    selectNode('execute');
+  </script>
+</body>
+</html>
