@@ -10,3 +10,4 @@ PROJECT="${PROJECT:-MyApp/MyApp.xcodeproj}"
 
 xcodebuild -project "$PROJECT" -scheme "$SCHEME" \
     -destination 'generic/platform=iOS Simulator' -quiet build
+echo "ok: build succeeded"

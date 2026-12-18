@@ -8,7 +8,7 @@ Run from repo root; never invoke the underlying build or test tool directly.
 
 - `scripts/build.sh`: builds the project and runs all static checks and linters.
 - `scripts/test.sh`: runs unit tests and prints the test environment (name it in the handover).
-- `scripts/ui-test.sh` (when present): runs end-to-end UI tests (used by UI Tester tasks and automatically during review).
+- `scripts/ui-test.sh [--only <Suite>]` (when present): runs end-to-end UI tests (scoped per task when `Verification: ui-test (<Suite>)` is set, and in full automatically during review).
 - `scripts/check.sh`: harness sync check, context size, build, and tests in one run.
 
 ## Executor workflow

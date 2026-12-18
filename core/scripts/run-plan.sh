@@ -245,6 +245,10 @@ spike_qa_file() {
 deferred_tester_id() {
     sed -n 's/^Verification:[[:space:]]*unit[[:space:]]*(tests:[[:space:]]*\([0-9][0-9]*\)).*/\1/p' "$1" | head -1
 }
+is_ui_test_task() { grep -qE '^Verification:[[:space:]]*ui-test([[:space:]]|$|\()' "$1"; }
+ui_test_suite() {
+    sed -n 's/^Verification:[[:space:]]*ui-test[[:space:]]*(\([^)]*\)).*/\1/p' "$1" | head -1 | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr -d '`'
+}
 
 # Rows of the active QA round's Results table(s): number<TAB>result (lowercase, trimmed)<TAB>1 if "What you saw" has text.
 qa_results() {
@@ -603,12 +607,22 @@ run_task() {
             feedback=" Attempt $attempt failed $check_cmd: read $check_log and fix every error."
             continue
         fi
-        if grep -qE '^Verification:[[:space:]]*ui-test([[:space:]]|$|\()' "$f" && [ -x scripts/ui-test.sh ]; then
-            log "Task $id attempt $attempt: running scripts/ui-test.sh"
-            if ! scripts/ui-test.sh >> "$check_log" 2>&1; then
-                log "Task $id attempt $attempt: UI tests failed"
-                feedback=" Attempt $attempt failed scripts/ui-test.sh: read $check_log and fix every error."
-                continue
+        if is_ui_test_task "$f" && [ -x scripts/ui-test.sh ]; then
+            ui_suite=$(ui_test_suite "$f")
+            if [ -n "$ui_suite" ]; then
+                log "Task $id attempt $attempt: running scripts/ui-test.sh --only $ui_suite"
+                if ! scripts/ui-test.sh --only "$ui_suite" >> "$check_log" 2>&1; then
+                    log "Task $id attempt $attempt: UI tests ($ui_suite) failed"
+                    feedback=" Attempt $attempt failed scripts/ui-test.sh --only $ui_suite: read $check_log and fix every error."
+                    continue
+                fi
+            else
+                log "Task $id attempt $attempt: running scripts/ui-test.sh"
+                if ! scripts/ui-test.sh >> "$check_log" 2>&1; then
+                    log "Task $id attempt $attempt: UI tests failed"
+                    feedback=" Attempt $attempt failed scripts/ui-test.sh: read $check_log and fix every error."
+                    continue
+                fi
             fi
         fi
         log "Task $id attempt $attempt: checks passed"
@@ -760,6 +774,7 @@ review() {
     check_log="$RUN_DIR/logs/review-check-$tag.log"
     scripts/check.sh > "$check_log" 2>&1 || die "scripts/check.sh failed before review $tag. See $check_log"
     ui_test_note=""
+    # Review always runs the full UI test suite as the regression gate.
     if [ -x scripts/ui-test.sh ]; then
         ui_test_log="$RUN_DIR/logs/review-ui-test-$tag.log"
         log "Review round $tag: running scripts/ui-test.sh"

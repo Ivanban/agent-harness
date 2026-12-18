@@ -81,7 +81,13 @@ def test_core_is_stack_agnostic() -> None:
 def test_syntax() -> None:
     for rel in ("core/scripts/run-plan.sh", "core/scripts/follow-log.sh"):
         run(["bash", "-n", str(HARNESS_ROOT / rel)], cwd=HARNESS_ROOT)
-    for rel in ("bin/init.sh", "core/scripts/check.sh", "core/scripts/clean-run.sh"):
+    for rel in (
+        "bin/init.sh",
+        "core/scripts/check.sh",
+        "core/scripts/clean-run.sh",
+        "stacks/ios-swift/templates/build.sh",
+        "stacks/ios-swift/templates/test.sh",
+    ):
         run(["sh", "-n", str(HARNESS_ROOT / rel)], cwd=HARNESS_ROOT)
     for py_file in sorted((HARNESS_ROOT / "bin").glob("*.py")):
         py_compile.compile(str(py_file), doraise=True)
@@ -105,6 +111,7 @@ def test_stack_none_isolation() -> None:
         tester_md = (tmp / ".opencode" / "agents" / "tester.md").read_text(encoding="utf-8")
         assert "Verification: unit" in tester_md and "never function bodies" in tester_md, tester_md
         assert "Verification: ui-test" in tester_md and "view/UI files" in tester_md, tester_md
+        assert "Verification: ui-test (<Suite>)" in tester_md and "--only <Suite>" in tester_md, tester_md
 
         spec_settings = json.loads((tmp / ".claude" / "spec-editor-settings.json").read_text(encoding="utf-8"))
         denies = spec_settings["permissions"]["deny"]
@@ -561,6 +568,153 @@ def test_vendored_update_lifecycle() -> None:
     print("PASS: test_vendored_update_lifecycle")
 
 
+def test_ui_test_suite_scoping() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        fake_bin = tmp / "fakebin"
+        fake_bin.mkdir()
+        proj = tmp / "proj"
+        proj.mkdir()
+
+        run(["git", "init", "-q", "-b", "main"], cwd=proj)
+        run(["git", "config", "user.email", "test@example.com"], cwd=proj)
+        run(["git", "config", "user.name", "Test"], cwd=proj)
+        (proj / ".harness").symlink_to(HARNESS_ROOT)
+        run(["sh", str(proj / ".harness" / "bin" / "init.sh"), "--stack", "none", "--name", "UiApp"], cwd=proj)
+
+        (proj / "scripts" / "build.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (proj / "scripts" / "test.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        ui_log = tmp / "ui-test-invocations.log"
+        (proj / "scripts" / "ui-test.sh").write_text(
+            f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{ui_log}"\nexit 0\n',
+            encoding="utf-8",
+        )
+        for s in ("build.sh", "test.sh", "ui-test.sh"):
+            (proj / "scripts" / s).chmod(0o755)
+        (proj / "tests").mkdir(exist_ok=True)
+        run(["git", "add", "-A"], cwd=proj)
+        run(["git", "commit", "-q", "-m", "Initial project"], cwd=proj)
+
+        run(["git", "checkout", "-q", "-b", "auto/ui-scope"], cwd=proj)
+        (proj / "planning" / "run").mkdir(parents=True, exist_ok=True)
+        base_sha = run(["git", "rev-parse", "HEAD"], cwd=proj).stdout.strip()
+        (proj / "planning" / "run" / "base-auto-ui-scope").write_text(base_sha + "\n", encoding="utf-8")
+        (proj / "planning" / "PLAN.md").write_text("# Plan\n\n- 001\n- 002\n", encoding="utf-8")
+        (proj / "planning" / "tasks" / "pending" / "001-scoped-ui.md").write_text(
+            "# 001 — Scoped UI test\nRole: Tester\nVerification: ui-test (TimerFlowUITests)\n\n## Goal\nTest timer flow.\n",
+            encoding="utf-8",
+        )
+        (proj / "planning" / "tasks" / "pending" / "002-bare-ui.md").write_text(
+            "# 002 — Bare UI test\nRole: Tester\nVerification: ui-test\n\n## Goal\nTest all flows.\n",
+            encoding="utf-8",
+        )
+        run(["git", "add", "-A"], cwd=proj)
+        run(["git", "commit", "-q", "-m", "Add UI tasks"], cwd=proj)
+
+        mock_oc = fake_bin / "opencode"
+        mock_oc.write_text(
+            "#!/usr/bin/env python3\n"
+            "import re, sys\n"
+            "from pathlib import Path\n"
+            "prompt = sys.argv[-1]\n"
+            "tf = Path(re.search(r'Run task (\\S+)', prompt).group(1))\n"
+            "tf.write_text(tf.read_text() + '\\n## Handover\\n- **Build**: ok\\n')\n",
+            encoding="utf-8",
+        )
+        mock_oc.chmod(0o755)
+
+        mock_claude = fake_bin / "claude"
+        mock_claude.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, re, sys\n"
+            "from pathlib import Path\n"
+            "prompt = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == '-p' else ' '.join(sys.argv[1:])\n"
+            "m = re.search(r'Write the review to ([^.]+\\.md)', prompt)\n"
+            "Path(m.group(1)).write_text('VERDICT: pass\\n\\n## Findings\\nNone.\\n\\n## Checked\\nAll ok.\\n')\n"
+            "print(json.dumps({'type': 'result', 'result': 'reviewed'}))\n",
+            encoding="utf-8",
+        )
+        mock_claude.chmod(0o755)
+
+        env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}")
+        res = subprocess.run(
+            ["scripts/run-plan.sh", "execute"],
+            cwd=proj,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            start_new_session=True,
+        )
+        assert res.returncode == 0, f"execute failed:\n{res.stdout}\n{res.stderr}"
+        invocations = ui_log.read_text(encoding="utf-8").splitlines()
+        assert invocations == [
+            "--only TimerFlowUITests",  # Task 001: scoped Verification: ui-test (TimerFlowUITests)
+            "",                         # Task 002: bare Verification: ui-test
+            "",                         # Review gate: always runs full scripts/ui-test.sh
+        ], invocations
+
+    print("PASS: test_ui_test_suite_scoping")
+
+
+def test_ios_templates() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        fake_bin = tmp / "fakebin"
+        fake_bin.mkdir()
+        proj = tmp / "proj"
+        (proj / "scripts").mkdir(parents=True)
+        (proj / "Packages" / "MyAppCore").mkdir(parents=True)
+
+        shutil.copy2(HARNESS_ROOT / "stacks" / "ios-swift" / "templates" / "build.sh", proj / "scripts" / "build.sh")
+        shutil.copy2(HARNESS_ROOT / "stacks" / "ios-swift" / "templates" / "test.sh", proj / "scripts" / "test.sh")
+        (proj / "scripts" / "build.sh").chmod(0o755)
+        (proj / "scripts" / "test.sh").chmod(0o755)
+
+        xb_log = tmp / "xcodebuild.log"
+        mock_xb = fake_bin / "xcodebuild"
+        mock_xb.write_text(
+            f"#!/usr/bin/env python3\nimport json, sys\nwith open({str(xb_log)!r}, 'a') as f:\n    f.write(json.dumps(sys.argv[1:]) + '\\n')\n",
+            encoding="utf-8",
+        )
+        mock_xb.chmod(0o755)
+
+        simctl_payload = {
+            "devices": {
+                "com.apple.CoreSimulator.SimRuntime.iOS-27-2": [
+                    {"udid": "UDID-27-2-PRO", "name": "iPhone 17 Pro", "isAvailable": True, "state": "Shutdown"},
+                ],
+                "com.apple.CoreSimulator.SimRuntime.iOS-27-3": [
+                    {"udid": "UDID-27-3-BASE", "name": "iPhone 17", "isAvailable": True, "state": "Shutdown"},
+                    {"udid": "UDID-27-3-PRO", "name": "iPhone 17 Pro", "isAvailable": True, "state": "Shutdown"},
+                ],
+                "com.apple.CoreSimulator.SimRuntime.iOS-26-4": [
+                    {"udid": "UDID-26-4-PRO", "name": "iPhone 17 Pro", "isAvailable": True, "state": "Booted"},
+                ],
+            }
+        }
+        mock_xcrun = fake_bin / "xcrun"
+        mock_xcrun.write_text(
+            f"#!/usr/bin/env python3\nimport json, sys\nassert sys.argv[1:] == ['simctl', 'list', 'devices', 'available', '-j'], sys.argv\nprint({json.dumps(json.dumps(simctl_payload))})\n",
+            encoding="utf-8",
+        )
+        mock_xcrun.chmod(0o755)
+
+        env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}")
+        build_out = run(["scripts/build.sh"], cwd=proj, env=env).stdout
+        assert "ok: build succeeded" in build_out, build_out
+
+        test_out = run(["scripts/test.sh"], cwd=proj, env=env).stdout
+        assert "iPhone 17 Pro" in test_out and "27.3" in test_out and "UDID-27-3-PRO" in test_out, test_out
+
+        xb_calls = [json.loads(line) for line in xb_log.read_text(encoding="utf-8").splitlines()]
+        assert len(xb_calls) == 2, xb_calls
+        dest_idx = xb_calls[1].index("-destination")
+        assert xb_calls[1][dest_idx + 1] == "platform=iOS Simulator,id=UDID-27-3-PRO", xb_calls[1]
+
+    print("PASS: test_ios_templates")
+
+
 def main() -> int:
     test_core_is_stack_agnostic()
     test_syntax()
@@ -569,6 +723,8 @@ def main() -> int:
     test_arbiter_py_unit()
     test_vendored_update_lifecycle()
     test_run_plan_end_to_end()
+    test_ui_test_suite_scoping()
+    test_ios_templates()
     print("\nALL HARNESS CHECKS PASSED")
     return 0
 

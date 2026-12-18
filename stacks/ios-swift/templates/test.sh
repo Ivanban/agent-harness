@@ -9,21 +9,47 @@ SCHEME="${SCHEME:-MyAppCore}"
 PREFERRED="${SIMULATOR:-iPhone 17 Pro}"
 IOS_VERSION="${IOS_VERSION:-27}"
 
-available() {
-    xcrun simctl list devices available |
-        awk -v want="-- iOS $IOS_VERSION" '/^-- / { on = (index($0, want) == 1); next } on' |
-        sed -n 's/^ *\(iPhone[^(]*[^ (]\) *(.*/\1/p'
+picked="$(xcrun simctl list devices available -j | python3 -c '
+import json, re, sys
+
+want = tuple(int(p) for p in re.findall(r"\d+", sys.argv[1]))
+preferred = sys.argv[2]
+data = json.load(sys.stdin)
+
+runtimes = []
+for key, devices in data.get("devices", {}).items():
+    m = re.search(r"iOS[- ](\d+(?:[-.]\d+)*)$", key)
+    if not m:
+        continue
+    ver = tuple(int(p) for p in re.split(r"[-.]", m.group(1)))
+    if want and ver[:len(want)] != want:
+        continue
+    iphones = [
+        d for d in devices
+        if d.get("isAvailable", True) and d.get("name", "").startswith("iPhone")
+    ]
+    if iphones:
+        runtimes.append((ver, ".".join(map(str, ver)), iphones))
+
+if not runtimes:
+    sys.exit(1)
+
+runtimes.sort(key=lambda item: item[0], reverse=True)
+_, ver_str, iphones = runtimes[0]
+matches = [d for d in iphones if d["name"] == preferred] or iphones
+chosen = next((d for d in matches if d.get("state") == "Booted"), matches[0])
+print("|".join((chosen["udid"], chosen["name"], ver_str)))
+' "$IOS_VERSION" "$PREFERRED")" || {
+    echo "error: no iPhone simulator with iOS $IOS_VERSION is installed" >&2
+    exit 1
 }
 
-if available | grep -qx "$PREFERRED"; then
-    DEVICE="$PREFERRED"
-else
-    DEVICE="$(available | head -n 1)"
-    if [ -z "$DEVICE" ]; then
-        echo "error: no iPhone simulator with iOS $IOS_VERSION is installed" >&2
-        exit 1
-    fi
-    echo "note: $PREFERRED is not installed, using $DEVICE"
+IFS='|' read -r UDID DEVICE RUNTIME_VERSION <<EOF
+$picked
+EOF
+
+if [ "$DEVICE" != "$PREFERRED" ]; then
+    echo "note: $PREFERRED is not installed on iOS $RUNTIME_VERSION, using $DEVICE"
 fi
 
 action="test"
@@ -33,7 +59,7 @@ case "${1:-}" in
     *) echo "Usage: scripts/test.sh [--build-only]" >&2; exit 1 ;;
 esac
 
-echo "Testing ($action) on $DEVICE"
+echo "Testing ($action) on $DEVICE (iOS $RUNTIME_VERSION, $UDID)"
 cd "$REPO_ROOT/$PACKAGE_DIR"
 xcodebuild "$action" -scheme "$SCHEME" \
-    -destination "platform=iOS Simulator,name=$DEVICE,OS=latest" -quiet
+    -destination "platform=iOS Simulator,id=$UDID" -quiet
