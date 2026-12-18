@@ -184,10 +184,12 @@ def cmd_extract_result(log_path: Path, out_path: Path) -> int:
         print(f"error: log file not found: {log_path}", file=sys.stderr)
         return 1
 
+    raw_text = log_path.read_text(encoding="utf-8", errors="replace")
     result_text = ""
     last_assistant_parts: list[str] = []
+    saw_json = False
 
-    for raw in log_path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for raw in raw_text.splitlines():
         line = raw.strip()
         if not line or not line.startswith("{"):
             continue
@@ -195,28 +197,68 @@ def cmd_extract_result(log_path: Path, out_path: Path) -> int:
             obj = json.loads(line)
         except json.JSONDecodeError:
             continue
+        if not isinstance(obj, dict):
+            continue
+        saw_json = True
         t = obj.get("type")
-        if t == "result" and isinstance(obj.get("result"), str) and obj["result"].strip():
-            result_text = obj["result"].strip()
+        if t == "result":
+            for key in ("result", "response", "text", "content"):
+                val = obj.get(key)
+                if isinstance(val, str) and val.strip():
+                    result_text = val.strip()
+                    break
         elif t == "assistant":
             msg = obj.get("message") or {}
             content = msg.get("content") or []
             parts: list[str] = []
-            for item in content:
-                if isinstance(item, dict) and item.get("type") == "text":
-                    txt = item.get("text", "")
-                    if txt.strip():
-                        parts.append(txt)
+            if isinstance(content, str) and content.strip():
+                parts.append(content)
+            elif isinstance(content, list):
+                for item in content:
+                    if isinstance(item, dict) and item.get("type") == "text":
+                        txt = item.get("text", "")
+                        if txt.strip():
+                            parts.append(txt)
             if parts:
                 last_assistant_parts = parts
+        elif t == "message" and obj.get("role") == "assistant":
+            content = obj.get("content")
+            if isinstance(content, str) and content.strip():
+                last_assistant_parts.append(content)
+        elif isinstance(obj.get("response"), str) and obj["response"].strip():
+            result_text = obj["response"].strip()
 
     final_text = result_text or "\n\n".join(last_assistant_parts).strip()
+
+    # Plain-text / non-JSONL runner output fallback (e.g., opencode, codex, custom CLIs).
+    if not final_text and (not saw_json or VERDICT_RE.search(raw_text)):
+        lines = raw_text.splitlines()
+        verdict_idx = None
+        for idx, ln in enumerate(lines):
+            if VERDICT_RE.match(ln.strip()):
+                verdict_idx = idx
+        if verdict_idx is not None:
+            final_text = "\n".join(lines[verdict_idx:]).strip()
+        elif not saw_json:
+            final_text = raw_text.strip()
+
     if not final_text:
         final_text = "VERDICT: needs-human\n\n## Summary\nArbiter produced no parseable output.\n"
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(final_text + "\n", encoding="utf-8")
     return 0
+
+
+def cmd_extract_section(md_path: Path, heading_name: str) -> int:
+    if not md_path.is_file():
+        return 1
+    target = heading_name.strip().lower()
+    for heading, body in parse_markdown_h2(md_path.read_text(encoding="utf-8", errors="replace")):
+        if heading.strip().lower() == target:
+            print(body)
+            return 0
+    return 1
 
 
 def cmd_list_questions(q_path: Path, mode: str) -> int:
@@ -495,6 +537,8 @@ def main(argv: list[str]) -> int:
     cmd = argv[1]
     if cmd == "extract-result" and len(argv) == 4:
         return cmd_extract_result(Path(argv[2]), Path(argv[3]))
+    if cmd == "extract-section" and len(argv) == 4:
+        return cmd_extract_section(Path(argv[2]), argv[3])
     if cmd == "list-questions" and len(argv) in (3, 4):
         mode = argv[3] if len(argv) == 4 else "--all"
         return cmd_list_questions(Path(argv[2]), mode)

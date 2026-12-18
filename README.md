@@ -2,7 +2,7 @@
 
 A reusable, spec-driven multi-agent development harness for building software with LLM coding agents across any technology stack (iOS, Web Frontend, Backend, Android, CLI).
 
-**Core philosophy:** Humans own the product design and specs (`docs/spec/`). Agents plan, implement, test, and review code against those specs under strict permission boundaries and automated checks. Humans verify the finished build using a concrete QA checklist.
+**Core philosophy:** Humans own the product design and specs (`docs/spec/`). Pluggable coding agents plan, implement, test, and review code against those specs under strict permission boundaries and automated unit + UI/E2E checks. Humans approve plans upfront and give final sign-off (or lightweight feedback) before merging.
 
 ---
 
@@ -14,19 +14,19 @@ A reusable, spec-driven multi-agent development harness for building software wi
 
 ```mermaid
 flowchart LR
-    Design["1. Design (Human) — docs/spec/"] -->|main| Plan["2. Plan (Claude) — run-plan.sh plan"]
-    Plan --> Gate{"Plan OK? (or AUTO_APPROVE)"}
-    Gate --> Exec["3. Execute (OpenCode) — Executor / Tester"]
+    Design["1. Design (Human) — docs/spec/"] -->|main| Plan["2. Plan (Planner) — run-plan.sh plan"]
+    Plan --> Gate{"Human Plan Approval"}
+    Gate -->|approved| Exec["3. Execute (Executor / Tester)"]
     Exec --> Check["check.sh + ui-test.sh + auto-commit"]
     Check -->|next task| Exec
     Check -->|spike| Spike["Spike Gate (Human validates)"]
     Spike -->|resume| Exec
-    Check -->|0 pending| Review["4. Review (Claude) — diff, previews, risks"]
+    Check -->|0 pending| Review["4. Review (Reviewer) — diff, full UI tests, previews"]
     Review -->|VERDICT: fix| Exec
-    Review -->|VERDICT: pass| QA["5. Manual QA (Human) — run-plan.sh qa"]
-    QA -->|Fail / comment| QAFix["QA Fix Planner (round N+1 / --resume)"]
-    QAFix --> Exec
-    QA -->|All Pass| Merge["6. Merge & Clean — git merge + clean-run.sh"]
+    Review -->|VERDICT: pass| Signoff["5. Human Sign-off — run-plan.sh signoff"]
+    Signoff -->|"[f] feedback"| Feedback["Feedback Planner (fixes + regression tests)"]
+    Feedback --> Gate
+    Signoff -->|"[a] approve"| Merge["6. Merge & Clean — git merge + clean-run.sh"]
 
     Questions["Blocking QUESTIONS.md (any stage)"] -.-> Arbiter["Spec Arbiter (Read-only)"]
     Arbiter -.->|resolved| Exec
@@ -37,35 +37,35 @@ flowchart LR
 1. Design (Human + strong model in chat)
      └─► Write/update specs in docs/spec/ (and optional UI boards in docs/design/)
 2. Plan (scripts/run-plan.sh plan "<phase>")
-     └─► Planner agent breaks specs into small tasks in planning/tasks/pending/ + a QA file
-3. Execute (scripts/run-plan.sh execute)
-     ├─► Executor agent implements one task per fresh session → scripts/check.sh → auto-commit
-     ├─► Tester agent writes spec-derived tests in a separate session (unit: public declarations only; UI: view structure/identifiers only)
-     └─► Reviewer agent audits every commit against specs, runs visual/preview checks → pass | fix | needs-developer
-4. Manual QA (Human + scripts/run-plan.sh qa)
-     └─► Human runs the QA file, fills Pass/Fail/Comments → script turns Fails & comments into fix tasks
+     └─► Planner breaks specs into small tasks in planning/tasks/pending/ → stops for mandatory human approval
+3. Execute & Review (scripts/run-plan.sh execute)
+     ├─► Executor implements one task per fresh session → scripts/check.sh → auto-commit
+     ├─► Tester writes spec-derived unit & UI/E2E tests in a separate session (never edits production code)
+     └─► Reviewer audits every commit against specs, full UI tests & previews → pass (+ Sign-off Brief) | fix | needs-developer
+4. Human Sign-off & Feedback (scripts/run-plan.sh signoff)
+     └─► Human reads Sign-off Brief & smoke-tests build → [a] approve & merge, or [f] submit feedback (fixes + regression tests)
 5. Merge & clean (git merge + scripts/clean-run.sh)
 ```
 
 ### Roles
 
-| Role | Default runner | Does | Never does |
-|---|---|---|---|
-| **Designer** | Developer + strong model in chat | Makes design decisions, writes `docs/spec/`, `docs/design/`, and optional `planning/run/design-brief.md` | Writes production code |
-| **Planner** | Claude Code (`PLANNER_MODEL`) | Reads specs (and `planning/run/design-brief.md`), writes tasks (`planning/tasks/pending/`), `planning/PLAN.md`, and QA file | Edits code or specs, runs shell commands |
-| **Executor** | OpenCode (`EXECUTOR_MODEL`) | Implements one task in a fresh session, runs `scripts/build.sh`, writes `## Handover` | Commits, edits specs/harness, runs the app |
-| **Tester** | OpenCode (`TESTER_MODEL`, separate session) | Writes & runs unit and UI tests strictly from spec rules and worked examples (public signatures for unit tests; view structure/identifiers for UI tests) | Edits production code, alters expected values to match buggy code |
-| **Reviewer** | Claude Code (`REVIEWER_MODEL`, stronger than Executor) | Audits every task against specs, runs stack preview checks, disposes handover risks, checks QA coverage | Edits production code or specs, runs the app |
-| **Spec Arbiter** | Claude Code (`REVIEWER_MODEL`, read-only) | Triages blocking questions: auto-resolves false blockers from existing specs/brief, or drafts A/B/C options + exact spec patches | Edits any file, makes product decisions |
-| **Spec Applier** | Claude Code (`REVIEWER_MODEL`, locked to `docs/spec/` + `QUESTIONS.md`) | Applies developer-approved options (`[1..N]`) or wording batches (`scripts/run-plan.sh answer`) to `docs/spec/` | Edits code, tests, tasks, or invents unapproved changes |
-| **Verifier** | Developer | Approves design options, runs the QA file in the target environment, triages findings, merges | — |
+| Role | Configured via (`scripts/automation.env`) | Recommended model tier | Does | Never does |
+|---|---|---|---|---|
+| **Designer** | Developer + chat model | Strong reasoning | Makes design decisions, writes `docs/spec/`, `docs/design/`, and optional `planning/run/design-brief.md` | Writes production code |
+| **Planner** | `PLANNER_RUNNER` / `PLANNER_MODEL` | Strong reasoning | Reads specs (and `planning/run/design-brief.md`), writes tasks (`planning/tasks/pending/`) and `planning/PLAN.md` | Edits code or specs, runs shell commands |
+| **Executor** | `EXECUTOR_RUNNER` / `EXECUTOR_MODEL` (escalates to `ESCALATION_*`) | Fast or mid-tier coding | Implements one task in a fresh session, runs `scripts/build.sh`, writes `## Handover` | Commits, edits specs/harness, runs the app |
+| **Tester** | `TESTER_RUNNER` / `TESTER_MODEL` (separate session) | Mid-tier / strong coding *(avoid flash/small, esp. for UI tests)* | Writes & runs unit and UI/E2E tests strictly from spec rules (public signatures for unit tests; view structure/identifiers for UI tests) | Edits production code, alters expected values to match buggy code |
+| **Reviewer** | `REVIEWER_RUNNER` / `REVIEWER_MODEL` | Strong reasoning / audit (`>=` Executor) | Audits every task against specs, full UI test logs & previews, disposes handover risks, writes `## Sign-off Brief` | Edits production code or specs, runs the app |
+| **Spec Arbiter** | `ARBITER_RUNNER` / `ARBITER_MODEL` (read-only) | Strong reasoning | Triages blocking questions: auto-resolves false blockers from existing specs/brief, or drafts A/B/C options + exact spec patches | Edits any file, makes product decisions |
+| **Spec Applier** | `ARBITER_RUNNER` / `ARBITER_MODEL` (locked to approved files) | Strong reasoning | Applies developer-approved options (`[1..N]`) or wording batches (`scripts/run-plan.sh answer`) to `docs/spec/` | Edits code, tests, tasks, or invents unapproved changes |
+| **Verifier** | Developer | — | Approves plans & design options, smoke-tests build, signs off or submits feedback (`signoff`), merges | — |
 
-The workflow is tool-agnostic: models and limits live in each project's `scripts/automation.env`.
+The workflow is **runner- and model-agnostic**: each role picks its own CLI runner (`claude`, `opencode`, `agy`, `gemini`, `codex`, or `custom`) and model in `scripts/automation.env`.
 
 ### Prerequisites
 
 - **Core tools:** `git`, `python3` (stdlib only, no pip packages), and `jq` (`brew install jq`, used by `scripts/follow-log.sh`)
-- **For automated runs (`scripts/run-plan.sh`):** [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (`claude`, used for Planner and Reviewer) and [OpenCode](https://opencode.ai/) (`opencode`, used for Executor and Tester). Edit `scripts/automation.env` after running `opencode models` to pick any model providers configured on your machine.
+- **For automated runs (`scripts/run-plan.sh`):** Any supported CLI runner configured in `scripts/automation.env` — e.g. Google Antigravity CLI (`agy`), [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (`claude`), [OpenCode](https://opencode.ai/) (`opencode`, including Anthropic/OpenAI/Google/OpenRouter/local Ollama models), Gemini CLI (`gemini`), OpenAI Codex CLI (`codex`), or a custom command (`*_CMD`).
 - **Stack tools (optional):** checked automatically by `python3 .harness/bin/doctor.py` (see `stacks/<name>/SETUP.md`).
 
 ---
@@ -91,13 +91,13 @@ agent-harness/
 │   │   ├── TASK-FORMAT.md     # Task file format and Verification types
 │   │   └── QA-FORMAT.md       # Manual QA file format and fix-round rules
 │   ├── scripts/
-│   │   ├── run-plan.sh        # Orchestrator: plan | execute | review | qa | qa --resume | answer
+│   │   ├── run-plan.sh        # Orchestrator: plan | execute | review | signoff (approve) | answer | qa
 │   │   ├── check.sh           # Sync drift check + 4,000-token context budget + build.sh + test.sh
-│   │   ├── follow-log.sh      # Live-formats Claude Code stream-json logs (requires jq)
+│   │   ├── follow-log.sh      # Live-formats stream-json and plain-text agent logs (requires jq)
 │   │   └── clean-run.sh       # Archives run.log and cleans transient logs/arbiter/design-brief after merge
 │   └── templates/
 │       ├── QUESTIONS.md       # Starter open-questions log
-│       └── automation.env     # Starter model & tool config
+│       └── automation.env     # Starter per-role CLI runner, model-tier & limit config
 ├── docs/
 │   ├── ARCHITECTURE.md        # GitHub-native Mermaid diagrams and tables for every stage & role
 │   └── index.html             # Self-contained interactive visual map (served via GitHub Pages / open locally)
@@ -199,32 +199,31 @@ scripts/run-plan.sh plan "<phase>: <specs, rule IDs, out of scope>"
 # Follow live in another terminal:
 scripts/follow-log.sh planning/run/logs/plan.log
 ```
-Review `planning/PLAN.md`, `planning/tasks/pending/`, and the generated QA file. If the Planner raises blocking questions, the Spec Arbiter triages them automatically (resolving false blockers from existing specs or offering `[1..N]` / `[c]` Design Chat / `[d]` inline Claude).
+Planning always stops for your approval: review `planning/PLAN.md` and `planning/tasks/pending/` before running `execute`. If the Planner raises blocking questions, the Spec Arbiter triages them automatically (resolving false blockers from existing specs or offering `[1..N]` / `[c]` Design Chat / `[d]` inline session).
 
 ### 3. Execute & Review
 ```sh
 scripts/run-plan.sh execute
 ```
-- Runs every pending task in dependency order (Executor or Tester per task).
-- Runs `scripts/check.sh` and verifies role path boundaries after each attempt.
+- Runs every pending task in dependency order (Executor or Tester per task, using the runner and model configured in `scripts/automation.env`).
+- Runs `scripts/check.sh` (plus scoped `scripts/ui-test.sh` for UI test tasks) and verifies role path boundaries after each attempt.
 - Commits each passing task and moves it to `planning/tasks/done/`.
-- Automatically runs the Spec Arbiter on any blocking question: false blockers resolve from existing specs and retry silently; real product decisions prompt `[1..N]` (apply option & resume), `[c]` (copy synced brief for your Design Chat), `[d]` (inline Claude), `[s]` (park & continue independent tasks), or `[q]` (stop).
-- Automatically runs the final code review when no pending tasks remain (re-run manually with `scripts/run-plan.sh review [--redo|--full]`).
+- Automatically runs the Spec Arbiter on any blocking question: false blockers resolve from existing specs and retry silently; real product decisions prompt `[1..N]` (apply option & resume), `[c]` (copy synced brief for your Design Chat), `[d]` (inline session), `[s]` (park & continue independent tasks), or `[q]` (stop).
+- Automatically runs the final code review (including full `scripts/ui-test.sh`) when no pending tasks remain (re-run manually with `scripts/run-plan.sh review [--redo|--full]`). When it passes, the Reviewer writes a concise `## Sign-off Brief` listing what changed, automated checks passed, and only the few items (if any) that need manual spot-checking.
 - Resolve any parked blocking questions or accumulated `wording`-only spec notes in one sweep with:
   ```sh
   scripts/run-plan.sh answer
   ```
 
-### 4. Manual QA & fix rounds
-1. Test the build using the plan's QA file (`planning/qa/<N>-<topic>.md`) and fill in its last Results table (`Pass`, `Fail`, `Accepted`, `N/A`). Do not commit yet.
-2. If any `Fail` requires a spec change, update `docs/spec/` on the `auto/...` branch first and prefix **What you saw** with `Spec updated YYYY-MM-DD (<rule IDs>): ...`.
-3. Run:
+### 4. Human Sign-off & Feedback
+1. Smoke-test the build naturally using the Reviewer's `## Sign-off Brief` (no per-use-case QA spreadsheet needed when unit + UI/E2E tests cover the flows).
+2. Run:
    ```sh
-   scripts/run-plan.sh qa
+   scripts/run-plan.sh signoff   # alias: approve
    ```
-   - If all rows pass with no comments → **Ready to merge**.
-   - Otherwise → Planner turns every `Fail` and comment into fix tasks (or blocking questions → resolve in specs, commit, then run `scripts/run-plan.sh qa --resume`).
-4. Run `scripts/run-plan.sh execute` to apply fixes and re-verify.
+   - **`[a]` Approve & finish:** optionally sweeps accumulated `wording` notes, then confirms **Ready to merge**.
+   - **`[f]` Request changes:** enter plain-language feedback bullets directly (or edit `planning/FEEDBACK.md` first). The Planner creates fix tasks **and paired automated regression tests** for automatable bugs (showing a clear **Feedback Coverage** summary in `planning/PLAN.md`), then stops for your approval before you run `scripts/run-plan.sh execute`.
+   - *(Legacy/spike mode: if a plan explicitly sets `QA: planning/qa/...` in `planning/PLAN.md`, `scripts/run-plan.sh qa [--resume]` remains available.)*
 
 ### 5. Merge & clean
 Merge `auto/...` into `main`, then archive timings and delete transient logs:

@@ -1,6 +1,6 @@
-# QA file format
+# QA / Spike verification file format
 
-Used by the planner to write the plan's QA file, `planning/qa/<first task number>-<topic>.md` (for example `planning/qa/012-checkout-flow.md`). The developer runs it in the target QA environment after the code review and fills in the Results table. Executors and testers do not read this file.
+Used by the planner to write targeted spike verification files (`planning/qa/<task>-<topic>.md`, referenced by `Verification: spike (<path>)`), or an optional manual QA file when a plan explicitly requests one (`QA: planning/qa/<first task number>-<topic>.md` in `planning/PLAN.md`). Regular feature plans covered by automated unit and UI tests do **not** need a per-use-case QA file — they use the Reviewer's `## Sign-off Brief` and `scripts/run-plan.sh signoff` instead. Executors and testers do not read this file.
 
 ## Rules
 

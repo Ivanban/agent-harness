@@ -36,5 +36,5 @@ Hand over only code that builds cleanly with no new warnings. End your reply wit
 
 - **Build**: last build result (succeeded, or remaining errors).
 - **Changed files**: created, modified, deleted.
-- **To verify**: visual/preview checks named in the stack rules (if any), with concrete expected results referencing spec rules/examples; manual/E2E checks live in the plan's QA file.
+- **To verify**: visual/preview checks named in the stack rules (if any), with concrete expected results referencing spec rules/examples; manual spot-checks surface in the Reviewer's Sign-off Brief.
 - **Risks**: doubts about compilation, behavior, or recent APIs.

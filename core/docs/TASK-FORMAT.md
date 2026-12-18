@@ -9,8 +9,8 @@ Used by the planner to write task files in `planning/tasks/pending/`. Executors 
 - `unit (tests: <tester-id>)`: when an executor task intentionally changes existing tested behavior or public APIs (breaking old test assertions until its paired tester task updates them). `scripts/run-plan.sh` runs `scripts/check.sh --build-only` on the executor task and runs the full test suite on the paired tester task next.
 - `ui-test` or `ui-test (<Suite>)`: end-to-end UI flow tested by a separate Tester task (`scripts/ui-test.sh`). When a UI Tester task owns one suite, pass its suite name (`ui-test (<Suite>)`) so task execution runs `scripts/ui-test.sh --only "<Suite>"` (bare `ui-test` runs the full suite); the Review gate always runs the full `scripts/ui-test.sh`.
 - `preview`: UI/visual output checked by the stack's preview/visual tool (if configured in `.harness/stacks/<stack>/automation.md`).
-- `device` or `manual`: behavior only visible in the running app/service/browser; covered by a use case in the plan's QA file (`.harness/core/docs/QA-FORMAT.md`), which the developer runs manually.
-- `spike (<qa-file>)`: exploratory spike validating platform or integration assumptions before dependent tasks run; `scripts/run-plan.sh execute` commits the spike and stops immediately until the developer validates it and re-runs `execute`.
+- `device` or `manual`: behavior only visible in the running app/service/browser that automated UI tests cannot cover (visual polish, animations, real hardware/OS integrations); surfaced in the Reviewer's `## Sign-off Brief` under *Spot-check manually* for Step 5 (`scripts/run-plan.sh signoff`).
+- `spike (<qa-file>)`: exploratory spike validating platform or integration assumptions before dependent tasks run; `scripts/run-plan.sh execute` commits the spike and stops immediately until the developer validates it using `<qa-file>` and re-runs `execute`.
 - `build-only`: glue code with no logic of its own.
 
 ```md

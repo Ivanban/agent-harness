@@ -940,6 +940,219 @@ def test_ios_templates() -> None:
     print("PASS: test_ios_templates")
 
 
+def test_pluggable_runners_and_signoff() -> None:
+    """Verifies pluggable runners (agy, gemini, codex, custom), plain-text arbiter extraction,
+    mandatory plan approval (no AUTO_APPROVE_PLAN), and interactive signoff ([f] feedback + [a] approve)."""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        fake_bin = tmp / "fakebin"
+        fake_bin.mkdir()
+        proj = tmp / "proj"
+        proj.mkdir()
+
+        run(["git", "init", "-q", "-b", "main"], cwd=proj)
+        run(["git", "config", "user.email", "test@example.com"], cwd=proj)
+        run(["git", "config", "user.name", "Test"], cwd=proj)
+        (proj / ".harness").symlink_to(HARNESS_ROOT)
+        run(["sh", str(proj / ".harness" / "bin" / "init.sh"), "--stack", "none", "--name", "AgnosticApp"], cwd=proj)
+
+        (proj / "scripts" / "build.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (proj / "scripts" / "test.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (proj / "scripts" / "build.sh").chmod(0o755)
+        (proj / "scripts" / "test.sh").chmod(0o755)
+        (proj / "src").mkdir(exist_ok=True)
+        (proj / "tests").mkdir(exist_ok=True)
+        (proj / "docs" / "spec" / "core.md").write_text("# Core\n\nR1. Greet cleanly.\n", encoding="utf-8")
+
+        runner_calls = tmp / "runner-calls.jsonl"
+        # Configure agy for Planner/Reviewer, codex for Arbiter (plain-text output),
+        # gemini for Executor, and custom for Tester. Also set AUTO_APPROVE_PLAN=1
+        # to prove it is ignored and plan always stops for human approval.
+        (proj / "scripts" / "automation.env").write_text(
+            f'PLANNER_RUNNER="agy"\n'
+            f'PLANNER_MODEL="Gemini 4 Neon (High)"\n'
+            f'REVIEWER_RUNNER="agy"\n'
+            f'REVIEWER_MODEL="Gemini 4 Neon (High)"\n'
+            f'ARBITER_RUNNER="codex"\n'
+            f'ARBITER_MODEL="o3"\n'
+            f'EXECUTOR_RUNNER="gemini"\n'
+            f'EXECUTOR_MODEL="gemini-2.5-pro"\n'
+            f'TESTER_RUNNER="custom"\n'
+            f'TESTER_MODEL="local-model"\n'
+            f'TESTER_CMD=\'python3 "{fake_bin}/custom-agent.py"\'\n'
+            f'ESCALATION_RUNNER="agy"\n'
+            f'ESCALATION_MODEL="Gemini 4 Carbon (High)"\n'
+            f'MAX_ATTEMPTS=1\n'
+            f'MAX_REVIEW_ROUNDS=1\n'
+            f'AUTO_APPROVE_PLAN=1\n',
+            encoding="utf-8",
+        )
+
+        run(["git", "add", "-A"], cwd=proj)
+        run(["git", "commit", "-q", "-m", "Initial project"], cwd=proj)
+
+        # Mock agy (handles Planner, Sign-off feedback Planner, and Reviewer)
+        mock_agy = fake_bin / "agy"
+        mock_agy.write_text(
+            f"#!/usr/bin/env python3\n"
+            f"import json, re, sys\n"
+            f"from pathlib import Path\n"
+            f"argv = sys.argv[1:]\n"
+            f"with open({str(runner_calls)!r}, 'a', encoding='utf-8') as fh:\n"
+            f"    fh.write(json.dumps({{'bin': 'agy', 'argv': argv}}) + '\\n')\n"
+            f"prompt = argv[argv.index('-p') + 1]\n"
+            f"if 'Sign-off feedback' in prompt:\n"
+            f"    Path('planning/tasks/pending/003-fix-spacing.md').write_text('# 003 — Fix spacing\\nVerification: build-only\\n\\n## Goal\\nFix spacing.\\n')\n"
+            f"    Path('planning/tasks/pending/004-test-spacing.md').write_text('# 004 — Regression test spacing\\nRole: Tester\\nDepends on: 003\\nVerification: unit\\n\\n## Goal\\nRegression test.\\n')\n"
+            f"    Path('planning/PLAN.md').write_text(Path('planning/PLAN.md').read_text() + '\\n### Fix tasks after sign-off round 1\\n- 003, 004\\n')\n"
+            f"    print(json.dumps({{'type': 'result', 'result': 'feedback planned'}}))\n"
+            f"elif 'Act as the Planner' in prompt:\n"
+            f"    Path('planning/PLAN.md').write_text('# Plan\\n\\n- 001\\n- 002\\n')\n"
+            f"    Path('planning/tasks/pending/001-impl.md').write_text('# 001 — Impl\\nVerification: unit\\n\\n## Goal\\nImpl.\\n')\n"
+            f"    Path('planning/tasks/pending/002-tests.md').write_text('# 002 — Tests\\nRole: Tester\\nDepends on: 001\\nVerification: unit\\n\\n## Goal\\nTests.\\n')\n"
+            f"    print(json.dumps({{'type': 'result', 'result': 'planned'}}))\n"
+            f"elif 'Act as the Reviewer' in prompt:\n"
+            f"    out = Path(re.search(r'Write the review to (\\S+\\.md)', prompt).group(1))\n"
+            f"    out.write_text('VERDICT: pass\\n\\n## Findings\\nNone.\\n\\n## Checked\\nAll green.\\n\\n## Sign-off Brief\\n- **What was built:** Greeting module.\\n- **Automated checks passed:** unit tests passed.\\n- **Spot-check manually:** None — fully covered by automated checks.\\n')\n"
+            f"    print(json.dumps({{'type': 'result', 'result': 'reviewed'}}))\n",
+            encoding="utf-8",
+        )
+        mock_agy.chmod(0o755)
+
+        # Mock gemini (Executor)
+        mock_gemini = fake_bin / "gemini"
+        mock_gemini.write_text(
+            f"#!/usr/bin/env python3\n"
+            f"import json, re, sys\n"
+            f"from pathlib import Path\n"
+            f"argv = sys.argv[1:]\n"
+            f"with open({str(runner_calls)!r}, 'a', encoding='utf-8') as fh:\n"
+            f"    fh.write(json.dumps({{'bin': 'gemini', 'argv': argv}}) + '\\n')\n"
+            f"prompt = argv[argv.index('-p') + 1]\n"
+            f"tf = Path(re.search(r'Run task (\\S+)', prompt).group(1))\n"
+            f"Path('src/greet.txt').write_text('hello\\n')\n"
+            f"tf.write_text(tf.read_text() + '\\n## Handover\\n- **Build**: ok\\n')\n"
+            f"print(json.dumps({{'type': 'result', 'response': 'done'}}))\n",
+            encoding="utf-8",
+        )
+        mock_gemini.chmod(0o755)
+
+        # Mock custom runner (Tester)
+        mock_custom = fake_bin / "custom-agent.py"
+        mock_custom.write_text(
+            f"#!/usr/bin/env python3\n"
+            f"import json, os, re\n"
+            f"from pathlib import Path\n"
+            f"with open({str(runner_calls)!r}, 'a', encoding='utf-8') as fh:\n"
+            f"    fh.write(json.dumps({{'bin': 'custom', 'role': os.environ['HARNESS_AGENT_ROLE'], 'model': os.environ['HARNESS_AGENT_MODEL']}}) + '\\n')\n"
+            f"prompt = os.environ['HARNESS_AGENT_PROMPT']\n"
+            f"tf = Path(re.search(r'Run task (\\S+)', prompt).group(1))\n"
+            f"Path('tests/test_greet.txt').write_text('ok\\n')\n"
+            f"tf.write_text(tf.read_text() + '\\n## Handover\\n- **Build**: ok\\n')\n",
+            encoding="utf-8",
+        )
+        mock_custom.chmod(0o755)
+
+        # Mock codex (plain-text Arbiter check via extract-result unit test)
+        mock_codex = fake_bin / "codex"
+        mock_codex.write_text("#!/bin/sh\necho 'VERDICT: resolved'\n", encoding="utf-8")
+        mock_codex.chmod(0o755)
+
+        env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}")
+
+        # 0. doctor.py reports the configured runners (agy, gemini, codex, custom)
+        doc_out = run(["python3", str(proj / ".harness" / "bin" / "doctor.py")], cwd=proj, env=env).stdout
+        assert "ok: agy" in doc_out and "ok: gemini" in doc_out and "ok: codex" in doc_out and "custom runner" in doc_out, doc_out
+
+        # 1. arbiter.py extract-result supports plain-text runner logs + extract-section works
+        plain_log = tmp / "plain-arbiter.log"
+        plain_log.write_text("Thinking...\nVERDICT: resolved\n\n## Citation\nR1.\n\n## Answer\nUse R1.\n", encoding="utf-8")
+        extracted = tmp / "plain-arbiter.md"
+        run(["python3", str(ARBITER_PY), "extract-result", str(plain_log), str(extracted)], cwd=proj)
+        assert run(["python3", str(ARBITER_PY), "verdict", str(extracted)], cwd=proj).stdout.strip() == "resolved"
+        sec_out = run(["python3", str(ARBITER_PY), "extract-section", str(extracted), "Answer"], cwd=proj).stdout.strip()
+        assert sec_out == "Use R1.", sec_out
+
+        # 2. Plan runs via agy (--mode=accept-edits) and ALWAYS stops for human approval even though AUTO_APPROVE_PLAN=1
+        run(["scripts/run-plan.sh", "plan", "Core greeting"], cwd=proj, env=env)
+        assert (proj / "planning" / "tasks" / "pending" / "001-impl.md").is_file()
+        assert not (proj / "planning" / "tasks" / "done" / "001-impl.md").exists(), "Plan must not auto-execute!"
+
+        # 3. Execute runs Executor via gemini, Tester via custom, and Review via agy (--mode=auto --sandbox)
+        res = subprocess.run(
+            ["scripts/run-plan.sh", "execute"],
+            cwd=proj,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            start_new_session=True,
+        )
+        assert res.returncode == 0, f"execute failed:\n{res.stdout}\n{res.stderr}"
+        assert (proj / "planning" / "tasks" / "done" / "001-impl.md").is_file()
+        assert (proj / "planning" / "tasks" / "done" / "002-tests.md").is_file()
+        calls = [json.loads(line) for line in runner_calls.read_text(encoding="utf-8").splitlines()]
+        assert calls[0]["bin"] == "agy" and "--mode=accept-edits" in calls[0]["argv"], calls[0]
+        assert calls[1]["bin"] == "gemini" and "--approval-mode" in calls[1]["argv"], calls[1]
+        assert calls[2] == {"bin": "custom", "role": "tester", "model": "local-model"}, calls[2]
+        assert calls[3]["bin"] == "agy" and "--mode=auto" in calls[3]["argv"] and "--sandbox" in calls[3]["argv"], calls[3]
+
+        # 4. Interactive signoff [f] captures feedback, creates fix + regression test tasks, and stops for approval
+        def run_pty(cmd: list[str], script_steps: list[tuple[str, bytes]]) -> str:
+            mfd, sfd = pty.openpty()
+
+            def _ctty() -> None:
+                os.setsid()
+                fcntl.ioctl(sfd, termios.TIOCSCTTY, 0)
+
+            p = subprocess.Popen(cmd, cwd=proj, env=env, stdin=sfd, stdout=sfd, stderr=sfd, preexec_fn=_ctty)
+            os.close(sfd)
+            buf = ""
+            idx = 0
+            deadline = time.time() + 15
+            while time.time() < deadline:
+                rlist, _, _ = select.select([mfd], [], [], 0.2)
+                if rlist:
+                    try:
+                        chunk = os.read(mfd, 4096).decode("utf-8", errors="replace")
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    buf += chunk
+                    while idx < len(script_steps) and script_steps[idx][0] in buf:
+                        os.write(mfd, script_steps[idx][1])
+                        idx += 1
+                if p.poll() is not None:
+                    break
+            os.close(mfd)
+            assert p.wait(timeout=5) == 0, buf
+            assert idx == len(script_steps), f"Only matched {idx}/{len(script_steps)} prompts:\n{buf}"
+            return buf
+
+        fb_buf = run_pty(
+            ["scripts/run-plan.sh", "signoff"],
+            [
+                ("Greeting module.", b"f\n"),
+                ("Enter feedback items", b"Fix button spacing\n\n"),
+            ],
+        )
+        assert "Fix tasks ready" in fb_buf, fb_buf
+        assert (proj / "planning" / "FEEDBACK.md").is_file()
+        assert "Fix button spacing" in (proj / "planning" / "FEEDBACK.md").read_text(encoding="utf-8")
+        assert (proj / "planning" / "tasks" / "pending" / "003-fix-spacing.md").is_file()
+        assert (proj / "planning" / "tasks" / "pending" / "004-test-spacing.md").is_file()
+
+        # 5. Interactive approve alias ([a]) approves and prints Ready to merge
+        ap_buf = run_pty(
+            ["scripts/run-plan.sh", "approve"],
+            [("[a] approve & finish", b"a\n")],
+        )
+        assert "Ready to merge" in ap_buf, ap_buf
+
+    print("PASS: test_pluggable_runners_and_signoff")
+
+
 def main() -> int:
     test_core_is_stack_agnostic()
     test_syntax()
@@ -953,6 +1166,7 @@ def main() -> int:
     test_run_plan_end_to_end()
     test_ui_test_suite_scoping()
     test_ios_templates()
+    test_pluggable_runners_and_signoff()
     print("\nALL HARNESS CHECKS PASSED")
     return 0
 

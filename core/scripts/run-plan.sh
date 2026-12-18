@@ -1,20 +1,17 @@
 #!/bin/bash
-# Automated plan runner: planner -> executor/tester -> code reviewer -> QA by the developer.
+# Automated plan runner: planner -> executor/tester -> code reviewer -> human sign-off & feedback.
 # Role rules: .harness/core/docs/AUTOMATION.md (+ stack automation.md).
-# Project manifest: harness.json. Models and limits: scripts/automation.env.
+# Project manifest: harness.json. Runners, models, and limits: scripts/automation.env.
 #
 # Usage:
 #   scripts/run-plan.sh plan "<what to plan>"   Planner writes the tasks, then stops for your OK
 #   scripts/run-plan.sh execute                 Runs every pending task, then the final review
 #   scripts/run-plan.sh review [--redo|--full]  Runs the final review (--redo repeats last; --full reviews from branch base)
-#   scripts/run-plan.sh qa                      After you fill in the QA file's last Results table:
-#                                               merge if all pass with no comments, otherwise the planner acts on
-#                                               every Fail and every comment (What you saw on a Pass or N/A row)
-#   scripts/run-plan.sh qa --resume             After answering in the design chat the questions a QA round raised:
-#                                               the planner adds the missing fix tasks for that round
+#   scripts/run-plan.sh signoff [--resume]      (alias: approve) Review Sign-off Brief -> [a] approve & finish or [f] submit feedback
 #   scripts/run-plan.sh answer                  Resolves open blocking questions (via Spec Arbiter) and wording notes
+#   scripts/run-plan.sh qa [--resume]           Legacy/optional: process a plan's structured QA file when PLAN.md sets QA:
 #
-# Follow the planner, arbiter, or reviewer live (needs jq): scripts/follow-log.sh planning/run/logs/plan.log
+# Follow any agent log live (needs jq): scripts/follow-log.sh planning/run/logs/plan.log
 
 set -u
 
@@ -56,12 +53,23 @@ DESIGN_BRIEF="$RUN_DIR/design-brief.md"
 PENDING=planning/tasks/pending
 DONE=planning/tasks/done
 QUESTIONS=planning/QUESTIONS.md
+FEEDBACK_FILE=planning/FEEDBACK.md
 STATUS="$RUN_DIR/status.tsv"
 CLAUDE_AUTO_SETTINGS="$REPO_ROOT/.claude/automation-settings.json"
 CLAUDE_SPEC_SETTINGS="$REPO_ROOT/.claude/spec-editor-settings.json"
+
+# Per-role CLI runner defaults (backwards compatible when *_RUNNER is omitted in automation.env).
+PLANNER_RUNNER="${PLANNER_RUNNER:-claude}"
+REVIEWER_RUNNER="${REVIEWER_RUNNER:-claude}"
+ARBITER_RUNNER="${ARBITER_RUNNER:-$REVIEWER_RUNNER}"
 ARBITER_MODEL="${ARBITER_MODEL:-$REVIEWER_MODEL}"
+EXECUTOR_RUNNER="${EXECUTOR_RUNNER:-opencode}"
+TESTER_RUNNER="${TESTER_RUNNER:-opencode}"
+ESCALATION_RUNNER="${ESCALATION_RUNNER:-$EXECUTOR_RUNNER}"
+
 PLAN_RETRIES=0
 QA_AUTO_RESUMED=0
+SIGNOFF_AUTO_RESUMED=0
 mkdir -p "$RUN_DIR/logs" "$ARBITER_DIR"
 touch "$STATUS"
 
@@ -156,8 +164,143 @@ ensure_branch() {
     [ -f "$BASE_FILE" ] || git rev-parse HEAD > "$BASE_FILE"
 }
 
-oc() { # agent model logfile prompt
-    opencode run --agent "$1" --model "$2" "$4" > "$3" 2>&1
+# Resolves custom shell command template for a role when *_RUNNER="custom".
+custom_cmd_for_role() { # role
+    case "$1" in
+        planner)      printf '%s' "${PLANNER_CMD:-${CUSTOM_AGENT_CMD:-}}" ;;
+        reviewer)     printf '%s' "${REVIEWER_CMD:-${CUSTOM_AGENT_CMD:-}}" ;;
+        arbiter|spec_applier|discuss) printf '%s' "${ARBITER_CMD:-${CUSTOM_AGENT_CMD:-}}" ;;
+        executor)     printf '%s' "${EXECUTOR_CMD:-${CUSTOM_AGENT_CMD:-}}" ;;
+        tester)       printf '%s' "${TESTER_CMD:-${CUSTOM_AGENT_CMD:-}}" ;;
+        escalation)   printf '%s' "${ESCALATION_CMD:-${EXECUTOR_CMD:-${CUSTOM_AGENT_CMD:-}}}" ;;
+        *)            printf '%s' "${CUSTOM_AGENT_CMD:-}" ;;
+    esac
+}
+
+# Headless agent invocation across pluggable CLI runners.
+# Usage: run_agent <role> <runner> <model> <logfile> <prompt> [tools] [settings_file]
+run_agent() {
+    ra_role="$1"; ra_runner="$2"; ra_model="$3"; ra_log="$4"; ra_prompt="$5"
+    ra_tools="${6:-}"; ra_settings="${7:-}"
+
+    case "$ra_runner" in
+        claude)
+            set -- -p "$ra_prompt" --model "$ra_model"
+            if [ "$ra_role" != "arbiter" ]; then
+                set -- "$@" --permission-mode acceptEdits
+            fi
+            [ -n "$ra_tools" ] && set -- "$@" --allowedTools "$ra_tools"
+            [ -n "$ra_settings" ] && [ -f "$ra_settings" ] && set -- "$@" --settings "$ra_settings"
+            set -- "$@" --output-format stream-json --verbose
+            claude "$@" > "$ra_log" 2>&1
+            ;;
+        opencode)
+            case "$ra_role" in
+                executor|tester)
+                    opencode run --agent "$ra_role" --model "$ra_model" "$ra_prompt" > "$ra_log" 2>&1
+                    ;;
+                *)
+                    opencode run --model "$ra_model" "$ra_prompt" > "$ra_log" 2>&1
+                    ;;
+            esac
+            ;;
+        agy)
+            case "$ra_role" in
+                arbiter)
+                    agy -p "$ra_prompt" --model "$ra_model" --mode=default --output-format stream-json > "$ra_log" 2>&1
+                    ;;
+                planner|spec_applier)
+                    agy -p "$ra_prompt" --model "$ra_model" --mode=accept-edits --output-format stream-json > "$ra_log" 2>&1
+                    ;;
+                *)
+                    agy -p "$ra_prompt" --model "$ra_model" --mode=auto --sandbox --output-format stream-json > "$ra_log" 2>&1
+                    ;;
+            esac
+            ;;
+        gemini)
+            case "$ra_role" in
+                arbiter)
+                    gemini -p "$ra_prompt" --model "$ra_model" --output-format stream-json > "$ra_log" 2>&1
+                    ;;
+                *)
+                    gemini -p "$ra_prompt" --model "$ra_model" --approval-mode auto_edit --output-format stream-json > "$ra_log" 2>&1
+                    ;;
+            esac
+            ;;
+        codex)
+            case "$ra_role" in
+                arbiter)
+                    codex exec --model "$ra_model" --sandbox read-only "$ra_prompt" > "$ra_log" 2>&1
+                    ;;
+                *)
+                    codex exec --model "$ra_model" --full-auto "$ra_prompt" > "$ra_log" 2>&1
+                    ;;
+            esac
+            ;;
+        custom)
+            ra_cmd=$(custom_cmd_for_role "$ra_role")
+            if [ -z "$ra_cmd" ]; then
+                printf 'error: %s runner is "custom" but no %s_CMD or CUSTOM_AGENT_CMD is set in scripts/automation.env\n' "$ra_role" "$(printf '%s' "$ra_role" | tr '[:lower:]' '[:upper:]')" > "$ra_log"
+                return 1
+            fi
+            HARNESS_AGENT_ROLE="$ra_role" \
+            HARNESS_AGENT_MODEL="$ra_model" \
+            HARNESS_AGENT_PROMPT="$ra_prompt" \
+            HARNESS_AGENT_TOOLS="$ra_tools" \
+            HARNESS_AGENT_SETTINGS="$ra_settings" \
+            HARNESS_AGENT_INTERACTIVE=0 \
+            sh -c "$ra_cmd" > "$ra_log" 2>&1
+            ;;
+        *)
+            printf 'error: unsupported runner "%s" for role "%s" (supported: claude, opencode, agy, gemini, codex, custom)\n' "$ra_runner" "$ra_role" > "$ra_log"
+            return 1
+            ;;
+    esac
+}
+
+# Interactive terminal discussion ([d] option in question triage / wording sweep).
+# Usage: run_interactive_agent <role> <runner> <model> <prompt> [settings_file]
+run_interactive_agent() {
+    ri_role="$1"; ri_runner="$2"; ri_model="$3"; ri_prompt="$4"; ri_settings="${5:-}"
+    case "$ri_runner" in
+        claude)
+            if [ -n "$ri_settings" ] && [ ! -f "$ri_settings" ]; then
+                printf 'Missing %s — run: python3 %s/bin/sync.py\n' "$ri_settings" "$HARNESS_REL_DIR" > /dev/tty
+                return 1
+            fi
+            claude --model "$ri_model" --settings "$ri_settings" "$ri_prompt" < /dev/tty > /dev/tty 2>&1
+            ;;
+        agy)
+            agy -i "$ri_prompt" --model "$ri_model" < /dev/tty > /dev/tty 2>&1
+            ;;
+        gemini)
+            gemini -i "$ri_prompt" --model "$ri_model" < /dev/tty > /dev/tty 2>&1
+            ;;
+        opencode)
+            opencode --model "$ri_model" --prompt "$ri_prompt" < /dev/tty > /dev/tty 2>&1
+            ;;
+        codex)
+            codex --model "$ri_model" "$ri_prompt" < /dev/tty > /dev/tty 2>&1
+            ;;
+        custom)
+            ri_cmd=$(custom_cmd_for_role "$ri_role")
+            if [ -z "$ri_cmd" ]; then
+                printf 'error: runner is "custom" but no ARBITER_CMD or CUSTOM_AGENT_CMD is set\n' > /dev/tty
+                return 1
+            fi
+            HARNESS_AGENT_ROLE="$ri_role" \
+            HARNESS_AGENT_MODEL="$ri_model" \
+            HARNESS_AGENT_PROMPT="$ri_prompt" \
+            HARNESS_AGENT_TOOLS="" \
+            HARNESS_AGENT_SETTINGS="$ri_settings" \
+            HARNESS_AGENT_INTERACTIVE=1 \
+            sh -c "$ri_cmd" < /dev/tty > /dev/tty 2>&1
+            ;;
+        *)
+            printf 'error: unsupported interactive runner "%s"\n' "$ri_runner" > /dev/tty
+            return 1
+            ;;
+    esac
 }
 
 park() { # id status reason. Keeps the questions, stashes the rest of the work for inspection.
@@ -326,17 +469,15 @@ run_arbiter_for_question() { # tag q_id q_heading task_file
     task_note=""; [ -n "$a_task" ] && task_note=" Active task: $a_task."
     brief_note=""; [ -f "$DESIGN_BRIEF" ] && brief_note=" Phase design brief: $DESIGN_BRIEF."
 
-    log "Spec Arbiter ($a_qid): checking $a_heading"
+    log "Spec Arbiter ($a_qid, $ARBITER_RUNNER/$ARBITER_MODEL): checking $a_heading"
     arbiter_py snapshot-tree "$a_snap"
-    if claude -p "Act as the Spec Arbiter ($AUTOMATION_DOC, Spec Arbiter). Evaluate ONLY this open blocking question in $QUESTIONS: \"$a_heading\".${task_note}${brief_note} Output your structured report directly as your final response." \
-        --model "$ARBITER_MODEL" --allowedTools "Read,Grep,Glob" \
-        --settings "$CLAUDE_AUTO_SETTINGS" \
-        --output-format stream-json --verbose \
-        > "$a_log" 2>&1; then
+    if run_agent arbiter "$ARBITER_RUNNER" "$ARBITER_MODEL" "$a_log" \
+        "Act as the Spec Arbiter ($AUTOMATION_DOC, Spec Arbiter). Evaluate ONLY this open blocking question in $QUESTIONS: \"$a_heading\".${task_note}${brief_note} Output your structured report directly as your final response." \
+        "Read,Grep,Glob" "$CLAUDE_AUTO_SETTINGS"; then
         arbiter_py verify-tree "$a_snap" || die "Spec Arbiter modified files unexpectedly. Inspect git status."
         arbiter_py extract-result "$a_log" "$a_md"
     else
-        log "Spec Arbiter ($a_qid): Claude exited with an error (see $a_log); falling back to human"
+        log "Spec Arbiter ($a_qid): $ARBITER_RUNNER exited with an error (see $a_log); falling back to human"
         printf 'VERDICT: needs-human\n\n## Question\n%s\n\n## Context found\nSpec Arbiter could not run (see %s).\n' \
             "$a_heading" "$a_log" > "$a_md"
     fi
@@ -347,23 +488,21 @@ run_arbiter_for_question() { # tag q_id q_heading task_file
 # Applies an approved numbered option from an Arbiter report to docs/spec/ and removes the question.
 apply_spec_option() { # tag q_id q_heading arbiter_md opt_num
     ap_tag="$1"; ap_qid="$2"; ap_heading="$3"; ap_md="$4"; ap_opt="$5"
-    [ -f "$CLAUDE_SPEC_SETTINGS" ] || {
+    if [ "$ARBITER_RUNNER" = "claude" ] && [ ! -f "$CLAUDE_SPEC_SETTINGS" ]; then
         echo "error: missing $CLAUDE_SPEC_SETTINGS — run: python3 ${HARNESS_REL_DIR}/bin/sync.py" > /dev/tty
         return 1
-    }
+    fi
     ap_chosen="$ARBITER_DIR/$ap_tag-opt-$ap_opt.md"
     ap_log="$RUN_DIR/logs/spec-apply-$ap_tag-opt-$ap_opt.log"
     ap_snap="$ARBITER_DIR/$ap_tag.apply.snap.json"
     arbiter_py extract-option "$ap_md" "$ap_opt" > "$ap_chosen" || return 1
 
-    log "Spec Applier ($ap_qid): applying option $ap_opt"
+    log "Spec Applier ($ap_qid, $ARBITER_RUNNER/$ARBITER_MODEL): applying option $ap_opt"
     arbiter_py snapshot-tree "$ap_snap"
-    if ! claude -p "Act as the Spec Applier ($AUTOMATION_DOC, Spec Applier). Apply the exact developer-approved option in $ap_chosen to the target file(s) it names (following ${HARNESS_REL_DIR}/core/docs/DOC-FORMAT.md for docs/spec/) and remove the answered question \"$ap_heading\" from $QUESTIONS. Do not make any unrelated edits." \
-        --model "$ARBITER_MODEL" --permission-mode acceptEdits --allowedTools "Read,Grep,Glob,Write,Edit" \
-        --settings "$CLAUDE_SPEC_SETTINGS" \
-        --output-format stream-json --verbose \
-        > "$ap_log" 2>&1; then
-        log "Spec Applier ($ap_qid): Claude exited with an error (see $ap_log)"
+    if ! run_agent spec_applier "$ARBITER_RUNNER" "$ARBITER_MODEL" "$ap_log" \
+        "Act as the Spec Applier ($AUTOMATION_DOC, Spec Applier). Apply the exact developer-approved option in $ap_chosen to the target file(s) it names (following ${HARNESS_REL_DIR}/core/docs/DOC-FORMAT.md for docs/spec/) and remove the answered question \"$ap_heading\" from $QUESTIONS. Do not make any unrelated edits." \
+        "Read,Grep,Glob,Write,Edit" "$CLAUDE_SPEC_SETTINGS"; then
+        log "Spec Applier ($ap_qid): $ARBITER_RUNNER exited with an error (see $ap_log)"
         return 1
     fi
     if arbiter_py has-question "$QUESTIONS" "$ap_heading"; then
@@ -391,9 +530,9 @@ resolve_question_interactive() { # tag q_id q_heading arbiter_md
 
     while :; do
         if [ "$opt_count" -gt 0 ]; then
-            printf '  [1..%s] apply option   [c] copy for Design Chat   [d] discuss in Claude   [s] skip   [q] stop\n> ' "$opt_count" > /dev/tty
+            printf '  [1..%s] apply option   [c] copy for Design Chat   [d] discuss inline (%s)   [s] skip   [q] stop\n> ' "$opt_count" "$ARBITER_RUNNER" > /dev/tty
         else
-            printf '  [c] copy for Design Chat   [d] discuss in Claude   [s] skip   [q] stop\n> ' > /dev/tty
+            printf '  [c] copy for Design Chat   [d] discuss inline (%s)   [s] skip   [q] stop\n> ' "$ARBITER_RUNNER" > /dev/tty
         fi
         read -r ans < /dev/tty || ans=q
         case "$ans" in
@@ -434,18 +573,14 @@ resolve_question_interactive() { # tag q_id q_heading arbiter_md
                 done
                 ;;
             d|D)
-                if [ ! -f "$CLAUDE_SPEC_SETTINGS" ]; then
-                    printf 'Missing %s — run: python3 %s/bin/sync.py\n' "$CLAUDE_SPEC_SETTINGS" "$HARNESS_REL_DIR" > /dev/tty
-                    continue
-                fi
                 d_snap="$ARBITER_DIR/$rq_tag.discuss.snap.json"
                 arbiter_py snapshot-tree "$d_snap"
-                claude --model "$ARBITER_MODEL" --settings "$CLAUDE_SPEC_SETTINGS" \
+                run_interactive_agent discuss "$ARBITER_RUNNER" "$ARBITER_MODEL" \
                     "Let's resolve this open question from $QUESTIONS: \"$rq_heading\". Read $rq_md first for the cross-spec analysis and options. Discuss with me, then once we agree, update the target file(s) we agree on (following ${HARNESS_REL_DIR}/core/docs/DOC-FORMAT.md for docs/spec/) and remove the question from $QUESTIONS." \
-                    < /dev/tty > /dev/tty 2>&1 || true
+                    "$CLAUDE_SPEC_SETTINGS" || true
                 if ! arbiter_py has-question "$QUESTIONS" "$rq_heading"; then
                     commit_approved_changes "$d_snap" "Update docs for $rq_qid (inline design)" || true
-                    log "Developer resolved $rq_qid via inline Claude session"
+                    log "Developer resolved $rq_qid via inline $ARBITER_RUNNER session"
                     RESOLVE_OUTCOME=manual
                     return
                 fi
@@ -520,38 +655,43 @@ triage_questions() { # ctx_tag before_file task_file
 
 run_task() {
     f=$1; id=$(task_id "$f"); title=$(task_title "$f")
-    agent=executor; model=$EXECUTOR_MODEL
-    if grep -q '^Role: Tester' "$f"; then agent=tester; model=$TESTER_MODEL; fi
+    agent=executor; runner=$EXECUTOR_RUNNER; model=$EXECUTOR_MODEL
+    if grep -q '^Role: Tester' "$f"; then agent=tester; runner=$TESTER_RUNNER; model=$TESTER_MODEL; fi
     q=$(questions_sum)
     w=$(wording_questions_count)
     feedback=""
     attempt=0
     arbiter_resolutions=0
-    log "Task $id ($agent): $title"
+    log "Task $id ($agent, $runner/$model): $title"
     while :; do
         if [ "$attempt" -ge $((MAX_ATTEMPTS + 1)) ]; then
             reason="still failing after $attempt attempts"
             log "Task $id: $reason"
             if on_failure "$id" "$reason" "$RUN_DIR/logs/"; then
-                attempt=0; model=$([ "$agent" = tester ] && echo "$TESTER_MODEL" || echo "$EXECUTOR_MODEL")
+                attempt=0
+                runner=$([ "$agent" = tester ] && echo "$TESTER_RUNNER" || echo "$EXECUTOR_RUNNER")
+                model=$([ "$agent" = tester ] && echo "$TESTER_MODEL" || echo "$EXECUTOR_MODEL")
                 continue
             fi
             park "$id" failed "$reason"; return
         fi
         attempt=$((attempt + 1))
-        [ "$attempt" -gt "$MAX_ATTEMPTS" ] && model=$ESCALATION_MODEL
+        if [ "$attempt" -gt "$MAX_ATTEMPTS" ]; then
+            runner=$ESCALATION_RUNNER
+            model=$ESCALATION_MODEL
+        fi
         set_status "$id" running "$attempt"
 
         before_q="$ARBITER_DIR/$id-attempt-$attempt-before.txt"
         arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
         agent_log="$RUN_DIR/logs/$id-$agent-$attempt.log"
-        if ! oc "$agent" "$model" "$agent_log" \
+        if ! run_agent "$agent" "$runner" "$model" "$agent_log" \
             "Run task $f in automated mode ($AUTOMATION_DOC, Executor and Tester$STACK_AUTO_NOTE).$feedback"; then
-            log "Task $id attempt $attempt: OpenCode exited with an error"
-            if on_failure "$id" "OpenCode exited with an error (usage limit or crash)" "$agent_log"; then
+            log "Task $id attempt $attempt: $runner exited with an error"
+            if on_failure "$id" "$runner exited with an error (usage limit or crash)" "$agent_log"; then
                 attempt=$((attempt - 1)); continue
             fi
-            park "$id" failed "OpenCode exited with an error"; return
+            park "$id" failed "$runner exited with an error"; return
         fi
         if [ "$(questions_sum)" != "$q" ]; then
             log "Task $id attempt $attempt: blocking question added to $QUESTIONS"
@@ -640,12 +780,11 @@ plan() {
     arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
     brief_note=""
     [ -f "$DESIGN_BRIEF" ] && brief_note=" Read phase design brief: $DESIGN_BRIEF."
-    log "Planning: $1"
-    claude -p "Act as the Planner (AGENTS.md, $AUTOMATION_DOC section Planner$STACK_AUTO_NOTE).${brief_note} Plan: $1" \
-        --model "$PLANNER_MODEL" --permission-mode acceptEdits --allowedTools "$PLANNER_TOOLS" \
-        --settings "$CLAUDE_AUTO_SETTINGS" \
-        --output-format stream-json --verbose \
-        > "$RUN_DIR/logs/plan.log" 2>&1 || die "Planner failed (usage limit?). See $RUN_DIR/logs/plan.log"
+    log "Planning ($PLANNER_RUNNER/$PLANNER_MODEL): $1"
+    run_agent planner "$PLANNER_RUNNER" "$PLANNER_MODEL" "$RUN_DIR/logs/plan.log" \
+        "Act as the Planner (AGENTS.md, $AUTOMATION_DOC section Planner$STACK_AUTO_NOTE).${brief_note} Plan: $1" \
+        "$PLANNER_TOOLS" "$CLAUDE_AUTO_SETTINGS" \
+        || die "Planner failed ($PLANNER_RUNNER error or usage limit). See $RUN_DIR/logs/plan.log"
     verify_changed_paths planner_reviewer || die "Planner modified files outside planning/. Inspect git status."
     git add -A && git commit -q -m "Add plan: $1"
     if [ "$(questions_sum)" != "$q" ]; then
@@ -665,7 +804,6 @@ plan() {
                 return ;;
         esac
     fi
-    qf=$(qa_file)
     missing_spike_qa=""
     bad_deferred=""
     for sf in "$PENDING"/*.md; do
@@ -684,16 +822,12 @@ plan() {
             fi
         fi
     done
-    if grep -qE '^Verification:[[:space:]]*(device|manual)' "$PENDING"/*.md 2>/dev/null && { [ -z "$qf" ] || [ ! -f "$qf" ]; }; then
-        notify "Plan incomplete" "Plan has device/manual tasks but planning/PLAN.md names no existing QA file. Add it ($QA_FORMAT_DOC), then run: scripts/run-plan.sh execute"
-    elif [ -n "$missing_spike_qa" ]; then
-        notify "Plan incomplete" "Spike task(s) $(printf '%s' "$missing_spike_qa" | sed 's/ *$//') have no existing QA file. Add it ($QA_FORMAT_DOC), then run: scripts/run-plan.sh execute"
+    if [ -n "$missing_spike_qa" ]; then
+        notify "Plan incomplete" "Spike task(s) $(printf '%s' "$missing_spike_qa" | sed 's/ *$//') have no existing spike verification file. Add it ($QA_FORMAT_DOC), then run: scripts/run-plan.sh execute"
     elif [ -n "$bad_deferred" ]; then
         notify "Plan incomplete" "Deferred-test task(s) $(printf '%s' "$bad_deferred" | sed 's/ *$//') do not point to a pending Tester task. Fix the plan, then run: scripts/run-plan.sh execute"
-    elif [ "${AUTO_APPROVE_PLAN:-0}" = 1 ]; then
-        execute
     else
-        notify "Plan ready" "Review planning/PLAN.md and $PENDING/, then run: scripts/run-plan.sh execute$(wording_note)"
+        notify "Plan ready" "Review planning/PLAN.md and $PENDING/ for approval, then run: scripts/run-plan.sh execute$(wording_note)"
     fi
 }
 
@@ -796,11 +930,14 @@ review() {
     q=$(questions_sum)
     before_q="$ARBITER_DIR/review-$tag-before.txt"
     arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
-    claude -p "Act as the Reviewer ($AUTOMATION_DOC, Reviewer$STACK_AUTO_NOTE). $scope Review tag: $tag. Checks log: $check_log (passed).${ui_test_note} QA file: $(qa_file). Write the review to $out.$last" \
-        --model "$REVIEWER_MODEL" --permission-mode acceptEdits --allowedTools "$REVIEWER_TOOLS" \
-        --settings "$CLAUDE_AUTO_SETTINGS" \
-        --output-format stream-json --verbose \
-        > "$RUN_DIR/logs/review-$tag.log" 2>&1 || die "Reviewer failed (usage limit?). See $RUN_DIR/logs/review-$tag.log"
+    qf=$(qa_file)
+    qa_note=""
+    [ -n "$qf" ] && qa_note=" QA file: $qf."
+    log "Review round $tag ($REVIEWER_RUNNER/$REVIEWER_MODEL)"
+    run_agent reviewer "$REVIEWER_RUNNER" "$REVIEWER_MODEL" "$RUN_DIR/logs/review-$tag.log" \
+        "Act as the Reviewer ($AUTOMATION_DOC, Reviewer$STACK_AUTO_NOTE). $scope Review tag: $tag. Checks log: $check_log (passed).${ui_test_note}${qa_note} Write the review to $out.$last" \
+        "$REVIEWER_TOOLS" "$CLAUDE_AUTO_SETTINGS" \
+        || die "Reviewer failed ($REVIEWER_RUNNER error or usage limit). See $RUN_DIR/logs/review-$tag.log"
     verify_changed_paths planner_reviewer || die "Reviewer modified files outside planning/. Inspect git status."
     verdict=$(sed -n '1s/^VERDICT:[[:space:]]*//p' "$out" 2>/dev/null | tr -d '[:space:]')
     git add -A && git commit -q -m "Add automated review $tag"
@@ -816,9 +953,9 @@ review() {
     case "$verdict" in
         pass) qf=$(qa_file)
               if [ -n "$qf" ] && [ -f "$qf" ]; then
-                  notify "QA ready" "Code review passed. Run $qf on $QA_TARGET and fill in its last Results table, then run: scripts/run-plan.sh qa$(wording_note)"
+                  notify "Ready for sign-off" "Code review passed ($out). Smoke-test on $QA_TARGET (or run $qf), then run: scripts/run-plan.sh signoff (or qa)$(wording_note)"
               else
-                  notify "Ready to merge" "All tasks done and reviewed (no QA file). Merge the branch.$(wording_note)"
+                  notify "Ready for sign-off" "Code review passed ($out). Smoke-test on $QA_TARGET, then run: scripts/run-plan.sh signoff$(wording_note)"
               fi ;;
         fix)  if [ "$round" -le "$MAX_REVIEW_ROUNDS" ]; then log "Review asked for fixes"; execute
               else notify "Review failed" "Findings remain after $MAX_REVIEW_ROUNDS fix round(s). Read $out, resolve, then run: scripts/run-plan.sh execute"; fi ;;
@@ -834,6 +971,173 @@ review() {
                   notify "Review needs decision" "Read $out and $QUESTIONS, resolve, then run: scripts/run-plan.sh execute (or review --redo)"
               fi ;;
     esac
+}
+
+latest_review_file() {
+    if [ -n "${BASE_FILE:-}" ] && [ -f "$BASE_FILE.review-file" ]; then
+        rf=$(cat "$BASE_FILE.review-file")
+        [ -f "$rf" ] && { printf '%s\n' "$rf"; return; }
+    fi
+    ls -t planning/reviews/*.md 2>/dev/null | head -1 || true
+}
+
+# Interactive Step 5: Human sign-off & feedback gate (Options A + C).
+# Prints the Reviewer's Sign-off Brief and prompts: [a] approve & finish, [f] request changes, [q] quit.
+signoff() {
+    # If the developer edited planning/FEEDBACK.md before running signoff, keep it intact until [f].
+    branch=$(git rev-parse --abbrev-ref HEAD)
+    case "$branch" in
+        auto/*) ;;
+        *) die "Not on an auto/* branch (currently on $branch)." ;;
+    esac
+    BASE_FILE="$RUN_DIR/base-$(echo "$branch" | tr '/' '-')"
+    rev_file=$(latest_review_file)
+
+    if ! has_tty; then
+        die "scripts/run-plan.sh signoff requires an interactive terminal (/dev/tty)."
+    fi
+
+    printf '\n============================================================\n' > /dev/tty
+    printf '  HUMAN SIGN-OFF (%s)\n' "$branch" > /dev/tty
+    printf '============================================================\n' > /dev/tty
+    if [ -n "$rev_file" ] && [ -f "$rev_file" ]; then
+        rev_verdict=$(sed -n '1s/^VERDICT:[[:space:]]*//p' "$rev_file" 2>/dev/null | tr -d '[:space:]')
+        printf 'Latest review: %s (VERDICT: %s)\n\n' "$rev_file" "${rev_verdict:-unknown}" > /dev/tty
+        brief=$(arbiter_py extract-section "$rev_file" "Sign-off Brief" 2>/dev/null || true)
+        if [ -n "$brief" ]; then
+            printf '%s\n\n' "$brief" > /dev/tty
+        else
+            printf '(No "## Sign-off Brief" section in %s — inspect the review file directly.)\n\n' "$rev_file" > /dev/tty
+        fi
+    else
+        printf 'Warning: no automated review file found yet. Consider running: scripts/run-plan.sh review\n\n' > /dev/tty
+    fi
+
+    wc=$(wording_questions_count)
+    [ "$wc" -gt 0 ] && printf 'Open wording-only spec notes: %s (in %s)\n' "$wc" "$QUESTIONS" > /dev/tty
+    if [ -f "$FEEDBACK_FILE" ] && [ -n "$(git status --porcelain -- "$FEEDBACK_FILE")" ]; then
+        printf 'Detected uncommitted notes in %s (press [f] to submit them).\n' "$FEEDBACK_FILE" > /dev/tty
+    fi
+    printf '\n' > /dev/tty
+
+    while :; do
+        printf '  [a] approve & finish (ready to merge)   [f] request changes (feedback)   [q] quit\n> ' > /dev/tty
+        read -r so_ans < /dev/tty || so_ans=q
+        case "$so_ans" in
+            a|A)
+                if [ -n "$(git status --porcelain)" ]; then
+                    printf 'Working tree has uncommitted changes. Commit or stash them before approving.\n' > /dev/tty
+                    continue
+                fi
+                wc=$(wording_questions_count)
+                if [ "$wc" -gt 0 ]; then
+                    printf 'Apply %s wording-only spec note(s) now before finishing? [y/N]: ' "$wc" > /dev/tty
+                    read -r sw_ans < /dev/tty || sw_ans=n
+                    case "$sw_ans" in
+                        y|Y) answer ;;
+                    esac
+                fi
+                log "Sign-off approved on $branch"
+                notify "Ready to merge" "Sign-off approved on $branch. Next: git checkout main && git merge $branch && scripts/clean-run.sh"
+                return 0
+                ;;
+            f|F)
+                fround=$(( $(qa_round) + 1 ))
+                if [ -f "$FEEDBACK_FILE" ] && [ -n "$(git status --porcelain -- "$FEEDBACK_FILE")" ]; then
+                    printf 'Using uncommitted feedback from %s.\n' "$FEEDBACK_FILE" > /dev/tty
+                else
+                    printf '\nEnter feedback items (one bullet per line; empty line to finish, or "c" to cancel):\n' > /dev/tty
+                    fb_lines=""
+                    while :; do
+                        printf '  - ' > /dev/tty
+                        IFS= read -r fb_line < /dev/tty || break
+                        [ -z "$fb_line" ] && break
+                        if [ -z "$fb_lines" ] && { [ "$fb_line" = "c" ] || [ "$fb_line" = "C" ]; }; then
+                            fb_lines=""
+                            break
+                        fi
+                        fb_lines="${fb_lines}- ${fb_line}
+"
+                    done
+                    if [ -z "$fb_lines" ]; then
+                        printf 'No feedback entered.\n' > /dev/tty
+                        continue
+                    fi
+                    if [ ! -f "$FEEDBACK_FILE" ]; then
+                        printf '# Sign-off Feedback\n' > "$FEEDBACK_FILE"
+                    fi
+                    printf '\n## Feedback, round %s (%s)\n\n%s' "$fround" "$(date '+%Y-%m-%d')" "$fb_lines" >> "$FEEDBACK_FILE"
+                fi
+                if [ -n "$(git status --porcelain -- "$FEEDBACK_FILE")" ]; then
+                    git add -- "$FEEDBACK_FILE" && git commit -q -m "Record sign-off feedback round $fround" -- "$FEEDBACK_FILE"
+                fi
+                ensure_branch
+                q=$(questions_sum)
+                before_q="$ARBITER_DIR/signoff-$fround-before.txt"
+                arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
+                log "Sign-off feedback round $fround ($PLANNER_RUNNER/$PLANNER_MODEL)"
+                run_agent planner "$PLANNER_RUNNER" "$PLANNER_MODEL" "$RUN_DIR/logs/signoff-$fround.log" \
+                    "Act as the Planner (AGENTS.md, $AUTOMATION_DOC section Planner, Sign-off feedback$STACK_AUTO_NOTE). Feedback file: $FEEDBACK_FILE. Process feedback round $fround." \
+                    "$PLANNER_TOOLS" "$CLAUDE_AUTO_SETTINGS" \
+                    || die "Planner failed on sign-off feedback ($PLANNER_RUNNER error or usage limit). See $RUN_DIR/logs/signoff-$fround.log"
+                verify_changed_paths planner_reviewer || die "Planner modified files outside planning/. Inspect git status."
+                git add -A && git commit -q -m "Add fix tasks after sign-off feedback round $fround"
+                echo "$fround" > "$RUN_DIR/qa-round"
+                echo 0 > "$RUN_DIR/review-round"   # the review after these fixes is a fix round (see review)
+                if [ "$(questions_sum)" != "$q" ]; then
+                    triage_questions "signoff-$fround" "$before_q" ""
+                    case "$TRIAGE_STATUS" in
+                        resolved|answered)
+                            if [ "$SIGNOFF_AUTO_RESUMED" -lt 1 ]; then
+                                SIGNOFF_AUTO_RESUMED=$((SIGNOFF_AUTO_RESUMED + 1))
+                                log "Sign-off round $fround questions resolved; resuming feedback planning"
+                                signoff_resume
+                                return
+                            fi
+                            notify "Feedback questions resolved" "Sign-off round $fround: specs updated. Run: scripts/run-plan.sh signoff --resume" ;;
+                        *)
+                            notify "Feedback has questions" "Sign-off round $fround: run scripts/run-plan.sh answer, then scripts/run-plan.sh signoff --resume" ;;
+                    esac
+                else
+                    notify "Fix tasks ready" "Sign-off round $fround: review planning/PLAN.md (Feedback Coverage) and $PENDING/ for approval, then run: scripts/run-plan.sh execute"
+                fi
+                return 0
+                ;;
+            q|Q)
+                log "Sign-off deferred by developer"
+                return 0
+                ;;
+        esac
+    done
+}
+
+# After resolving blocking questions raised by a sign-off feedback round.
+signoff_resume() {
+    [ -f "$FEEDBACK_FILE" ] || die "Missing $FEEDBACK_FILE. Run: scripts/run-plan.sh signoff"
+    fround=$(qa_round)
+    [ "$fround" -gt 0 ] || die "No feedback round to resume. Run: scripts/run-plan.sh signoff"
+    ensure_branch
+    q=$(questions_sum)
+    before_q="$ARBITER_DIR/signoff-$fround-resume-before.txt"
+    arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
+    log "Sign-off feedback round $fround resumed ($PLANNER_RUNNER/$PLANNER_MODEL)"
+    run_agent planner "$PLANNER_RUNNER" "$PLANNER_MODEL" "$RUN_DIR/logs/signoff-$fround-resume.log" \
+        "Act as the Planner (AGENTS.md, $AUTOMATION_DOC section Planner, Sign-off feedback, Resume$STACK_AUTO_NOTE). Feedback file: $FEEDBACK_FILE. Resume feedback round $fround." \
+        "$PLANNER_TOOLS" "$CLAUDE_AUTO_SETTINGS" \
+        || die "Planner failed on sign-off resume ($PLANNER_RUNNER error or usage limit). See $RUN_DIR/logs/signoff-$fround-resume.log"
+    verify_changed_paths planner_reviewer || die "Planner modified files outside planning/. Inspect git status."
+    git add -A && git commit -q -m "Add fix tasks after answers to sign-off round $fround"
+    if [ "$(questions_sum)" != "$q" ]; then
+        triage_questions "signoff-$fround-resume" "$before_q" ""
+        case "$TRIAGE_STATUS" in
+            resolved|answered)
+                notify "Feedback questions resolved" "Sign-off round $fround: specs updated. Run: scripts/run-plan.sh signoff --resume" ;;
+            *)
+                notify "Feedback has questions" "Sign-off round $fround: run scripts/run-plan.sh answer, then scripts/run-plan.sh signoff --resume" ;;
+        esac
+    else
+        notify "Fix tasks ready" "Sign-off round $fround: review planning/PLAN.md (Feedback Coverage) and $PENDING/ for approval, then run: scripts/run-plan.sh execute"
+    fi
 }
 
 qa() {
@@ -866,12 +1170,11 @@ qa() {
     q=$(questions_sum)
     before_q="$ARBITER_DIR/qa-$qround-before.txt"
     arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
-    log "QA round $qround: failed use cases ${fails:-none}; comments on ${comments:-none}"
-    claude -p "Act as the Planner (AGENTS.md, $AUTOMATION_DOC section Planner, QA failures$STACK_AUTO_NOTE). QA file: $file. Failed use cases: ${fails:-none}. Use cases with comments: ${comments:-none}. Add the next Results table as '## Results, round $((qround + 1))'." \
-        --model "$PLANNER_MODEL" --permission-mode acceptEdits --allowedTools "$PLANNER_TOOLS" \
-        --settings "$CLAUDE_AUTO_SETTINGS" \
-        --output-format stream-json --verbose \
-        > "$RUN_DIR/logs/qa-$qround.log" 2>&1 || die "Planner failed on the QA failures (usage limit?). See $RUN_DIR/logs/qa-$qround.log"
+    log "QA round $qround ($PLANNER_RUNNER/$PLANNER_MODEL): failed use cases ${fails:-none}; comments on ${comments:-none}"
+    run_agent planner "$PLANNER_RUNNER" "$PLANNER_MODEL" "$RUN_DIR/logs/qa-$qround.log" \
+        "Act as the Planner (AGENTS.md, $AUTOMATION_DOC section Planner, QA failures$STACK_AUTO_NOTE). QA file: $file. Failed use cases: ${fails:-none}. Use cases with comments: ${comments:-none}. Add the next Results table as '## Results, round $((qround + 1))'." \
+        "$PLANNER_TOOLS" "$CLAUDE_AUTO_SETTINGS" \
+        || die "Planner failed on the QA failures ($PLANNER_RUNNER error or usage limit). See $RUN_DIR/logs/qa-$qround.log"
     verify_changed_paths planner_reviewer || die "Planner modified files outside planning/. Inspect git status."
     git add -A && git commit -q -m "Add fix tasks after QA round $qround"
     echo "$qround" > "$RUN_DIR/qa-round"
@@ -890,10 +1193,8 @@ qa() {
             *)
                 notify "QA fix tasks have questions" "QA round $qround: run scripts/run-plan.sh answer, then scripts/run-plan.sh qa --resume" ;;
         esac
-    elif [ "${AUTO_APPROVE_PLAN:-0}" = 1 ]; then
-        execute
     else
-        notify "Fix tasks ready" "QA round $qround: review $PENDING/ and the new Results table in $file, then run: scripts/run-plan.sh execute"
+        notify "Fix tasks ready" "QA round $qround: review $PENDING/ and the new Results table in $file for approval, then run: scripts/run-plan.sh execute"
     fi
 }
 
@@ -907,12 +1208,11 @@ qa_resume() {
     q=$(questions_sum)
     before_q="$ARBITER_DIR/qa-$qround-resume-before.txt"
     arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
-    log "QA round $qround resumed after the design answers"
-    claude -p "Act as the Planner (AGENTS.md, $AUTOMATION_DOC section Planner, QA failures, Resume$STACK_AUTO_NOTE). QA file: $file. Resume QA round $qround." \
-        --model "$PLANNER_MODEL" --permission-mode acceptEdits --allowedTools "$PLANNER_TOOLS" \
-        --settings "$CLAUDE_AUTO_SETTINGS" \
-        --output-format stream-json --verbose \
-        > "$RUN_DIR/logs/qa-$qround-resume.log" 2>&1 || die "Planner failed on the QA resume (usage limit?). See $RUN_DIR/logs/qa-$qround-resume.log"
+    log "QA round $qround resumed ($PLANNER_RUNNER/$PLANNER_MODEL) after the design answers"
+    run_agent planner "$PLANNER_RUNNER" "$PLANNER_MODEL" "$RUN_DIR/logs/qa-$qround-resume.log" \
+        "Act as the Planner (AGENTS.md, $AUTOMATION_DOC section Planner, QA failures, Resume$STACK_AUTO_NOTE). QA file: $file. Resume QA round $qround." \
+        "$PLANNER_TOOLS" "$CLAUDE_AUTO_SETTINGS" \
+        || die "Planner failed on the QA resume ($PLANNER_RUNNER error or usage limit). See $RUN_DIR/logs/qa-$qround-resume.log"
     verify_changed_paths planner_reviewer || die "Planner modified files outside planning/. Inspect git status."
     git add -A && git commit -q -m "Add fix tasks after the answers to QA round $qround"
     if [ "$(questions_sum)" != "$q" ]; then
@@ -923,10 +1223,8 @@ qa_resume() {
             *)
                 notify "QA fix tasks have questions" "QA round $qround: run scripts/run-plan.sh answer, then scripts/run-plan.sh qa --resume" ;;
         esac
-    elif [ "${AUTO_APPROVE_PLAN:-0}" = 1 ]; then
-        execute
     else
-        notify "Fix tasks ready" "QA round $qround: review $PENDING/ and the last Results table in $file, then run: scripts/run-plan.sh execute"
+        notify "Fix tasks ready" "QA round $qround: review $PENDING/ and the last Results table in $file for approval, then run: scripts/run-plan.sh execute"
     fi
 }
 
@@ -959,11 +1257,11 @@ answer() {
             printf '\n=== Wording-only spec notes (%s) ===\n\n' "$wording_count" > /dev/tty
             arbiter_py print-wording "$QUESTIONS" > /dev/tty
             while :; do
-                printf '  [a] apply all wording edits to docs/spec/   [c] copy for Design Chat   [d] discuss in Claude   [s] leave for later\n> ' > /dev/tty
+                printf '  [a] apply all wording edits to docs/spec/   [c] copy for Design Chat   [d] discuss inline (%s)   [s] leave for later\n> ' "$ARBITER_RUNNER" > /dev/tty
                 read -r w_ans < /dev/tty || w_ans=s
                 case "$w_ans" in
                     a|A)
-                        if [ ! -f "$CLAUDE_SPEC_SETTINGS" ]; then
+                        if [ "$ARBITER_RUNNER" = "claude" ] && [ ! -f "$CLAUDE_SPEC_SETTINGS" ]; then
                             printf 'Missing %s — run: python3 %s/bin/sync.py\n' "$CLAUDE_SPEC_SETTINGS" "$HARNESS_REL_DIR" > /dev/tty
                             continue
                         fi
@@ -971,11 +1269,9 @@ answer() {
                         w_log="$RUN_DIR/logs/spec-apply-$w_tag.log"
                         w_snap="$ARBITER_DIR/$w_tag.snap.json"
                         arbiter_py snapshot-tree "$w_snap"
-                        if claude -p "Act as the Spec Applier ($AUTOMATION_DOC, Spec Applier). The developer approved applying every 'Severity: wording' entry in $QUESTIONS. Apply each entry's Proposed wording to the target file it names (following ${HARNESS_REL_DIR}/core/docs/DOC-FORMAT.md for docs/spec/), and remove the applied wording entries from $QUESTIONS. Leave any blocking questions untouched. Do not make any unrelated edits." \
-                            --model "$ARBITER_MODEL" --permission-mode acceptEdits --allowedTools "Read,Grep,Glob,Write,Edit" \
-                            --settings "$CLAUDE_SPEC_SETTINGS" \
-                            --output-format stream-json --verbose \
-                            > "$w_log" 2>&1; then
+                        if run_agent spec_applier "$ARBITER_RUNNER" "$ARBITER_MODEL" "$w_log" \
+                            "Act as the Spec Applier ($AUTOMATION_DOC, Spec Applier). The developer approved applying every 'Severity: wording' entry in $QUESTIONS. Apply each entry's Proposed wording to the target file it names (following ${HARNESS_REL_DIR}/core/docs/DOC-FORMAT.md for docs/spec/), and remove the applied wording entries from $QUESTIONS. Leave any blocking questions untouched. Do not make any unrelated edits." \
+                            "Read,Grep,Glob,Write,Edit" "$CLAUDE_SPEC_SETTINGS"; then
                             if commit_approved_changes "$w_snap" "Apply wording notes"; then
                                 log "Applied wording-only notes"
                             else
@@ -1002,15 +1298,11 @@ answer() {
                         break
                         ;;
                     d|D)
-                        if [ ! -f "$CLAUDE_SPEC_SETTINGS" ]; then
-                            printf 'Missing %s — run: python3 %s/bin/sync.py\n' "$CLAUDE_SPEC_SETTINGS" "$HARNESS_REL_DIR" > /dev/tty
-                            continue
-                        fi
                         w_snap="$ARBITER_DIR/wording-discuss.snap.json"
                         arbiter_py snapshot-tree "$w_snap"
-                        claude --model "$ARBITER_MODEL" --settings "$CLAUDE_SPEC_SETTINGS" \
+                        run_interactive_agent discuss "$ARBITER_RUNNER" "$ARBITER_MODEL" \
                             "Let's review and apply the 'Severity: wording' notes in $QUESTIONS to the target file(s) they name (following ${HARNESS_REL_DIR}/core/docs/DOC-FORMAT.md for docs/spec/), then remove the applied entries from $QUESTIONS." \
-                            < /dev/tty > /dev/tty 2>&1 || true
+                            "$CLAUDE_SPEC_SETTINGS" || true
                         commit_approved_changes "$w_snap" "Apply wording notes (inline design)" || true
                         break
                         ;;
@@ -1034,10 +1326,11 @@ answer() {
 }
 
 case "${1:-}" in
-    plan)    shift; plan "$*" ;;
-    execute) execute ;;
-    review)  shift; review "${1:-}" ;;
-    qa)      if [ "${2:-}" = "--resume" ]; then qa_resume; else qa; fi ;;
-    answer)  answer ;;
-    *)       sed -n '2,17p' "$0"; exit 1 ;;
+    plan)            shift; plan "$*" ;;
+    execute)         execute ;;
+    review)          shift; review "${1:-}" ;;
+    signoff|approve) if [ "${2:-}" = "--resume" ]; then signoff_resume; else signoff; fi ;;
+    qa)              if [ "${2:-}" = "--resume" ]; then qa_resume; else qa; fi ;;
+    answer)          answer ;;
+    *)               sed -n '2,15p' "$0"; exit 1 ;;
 esac

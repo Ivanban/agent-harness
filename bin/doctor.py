@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -27,6 +28,52 @@ def load_config_module():
 def run_check(cmd: str, cwd: Path) -> bool:
     result = subprocess.run(cmd, shell=True, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return result.returncode == 0
+
+
+def configured_runners(project_root: Path) -> list[tuple[str, list[str]]]:
+    """Reads *_RUNNER settings from scripts/automation.env (falls back to defaults if absent)."""
+    defaults = {
+        "PLANNER_RUNNER": "claude",
+        "REVIEWER_RUNNER": "claude",
+        "ARBITER_RUNNER": "$REVIEWER_RUNNER",
+        "EXECUTOR_RUNNER": "opencode",
+        "TESTER_RUNNER": "opencode",
+        "ESCALATION_RUNNER": "$EXECUTOR_RUNNER",
+    }
+    env_file = project_root / "scripts" / "automation.env"
+    values = dict(defaults)
+    if env_file.is_file():
+        assign_re = re.compile(r"^\s*([A-Z0-9_]+)\s*=\s*(.+?)\s*$")
+        for raw in env_file.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw.split("#", 1)[0].strip()
+            if not line:
+                continue
+            m = assign_re.match(line)
+            if not m:
+                continue
+            k, v = m.group(1), m.group(2).strip().strip('"').strip("'")
+            if k in values:
+                values[k] = v
+
+    # Resolve simple $VAR references (e.g., ARBITER_RUNNER="$REVIEWER_RUNNER").
+    for k, v in list(values.items()):
+        if v.startswith("$"):
+            ref = v.lstrip("$").strip("{}")
+            values[k] = values.get(ref, v)
+
+    by_runner: dict[str, list[str]] = {}
+    role_labels = {
+        "PLANNER_RUNNER": "Planner",
+        "REVIEWER_RUNNER": "Reviewer",
+        "ARBITER_RUNNER": "Arbiter",
+        "EXECUTOR_RUNNER": "Executor",
+        "TESTER_RUNNER": "Tester",
+        "ESCALATION_RUNNER": "Escalation",
+    }
+    for key, label in role_labels.items():
+        runner = values[key]
+        by_runner.setdefault(runner, []).append(label)
+    return list(by_runner.items())
 
 
 def main() -> int:
@@ -71,15 +118,24 @@ def main() -> int:
             missing += 1
 
     # 2. Automation agents (optional unless running run-plan.sh)
-    print("\n== Automation agent CLIs (for scripts/run-plan.sh)")
-    for cli, hint in (
-        ("claude", "Install Claude Code CLI (used for Planner and Reviewer)"),
-        ("opencode", "Install OpenCode CLI (used for Executor and Tester)"),
-    ):
-        if run_check(f"command -v {cli}", project_root):
-            print(f"  ok: {cli}")
+    print("\n== Automation agent CLIs (configured in scripts/automation.env)")
+    runner_hints = {
+        "claude": "Install Claude Code CLI (`claude`)",
+        "opencode": "Install OpenCode CLI (`opencode`)",
+        "agy": "Install Google Antigravity CLI (`agy`)",
+        "gemini": "Install Gemini CLI (`gemini`)",
+        "codex": "Install OpenAI Codex CLI (`codex`)",
+    }
+    for runner, roles in configured_runners(project_root):
+        role_list = ", ".join(roles)
+        if runner == "custom":
+            print(f"  ok: custom runner configured for {role_list} (via *_CMD / CUSTOM_AGENT_CMD)")
+            continue
+        if run_check(f"command -v {runner}", project_root):
+            print(f"  ok: {runner} ({role_list})")
         else:
-            print(f"  note: {cli} not found in PATH ({hint})")
+            hint = runner_hints.get(runner, f"Install '{runner}' CLI or update *_RUNNER in scripts/automation.env")
+            print(f"  note: {runner} not found in PATH for {role_list} ({hint})")
 
     # 3. Project contract scripts
     print("\n== Project contract scripts")
