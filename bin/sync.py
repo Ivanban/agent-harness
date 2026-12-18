@@ -130,44 +130,11 @@ def render_claude_automation_settings(cfg: dict[str, Any], hc: Any) -> str:
 
 
 def render_claude_spec_editor_settings(cfg: dict[str, Any], hc: Any) -> str:
-    deny_paths = hc.dedupe(
-        [
-            "docs/design/**",
-        ]
-        + cfg["sourcePaths"]
-        + cfg["testPaths"]
-        + [
-            "planning/tasks/**",
-            "planning/PLAN.md",
-            "planning/reviews/**",
-            "planning/qa/**",
-            "planning/run/**",
-            ".agents/skills/**",
-            ".harness/**",
-            "harness.json",
-            "scripts/**",
-        ]
-        + cfg["protectedPaths"]
-        + [
-            ".claude/**",
-            "opencode.json",
-            ".opencode/**",
-            ".mcp.json",
-            "AGENTS.md",
-            "CLAUDE.md",
-        ]
-    )
-
-    deny: list[str] = []
-    for p in deny_paths:
-        cp = to_claude_path(p)
-        deny.append(f"Edit({cp})")
-        deny.append(f"Write({cp})")
-    deny.append("Bash(*)")
-
+    # Runs only after explicit developer approval ([1..N], [a], or [d] in run-plan.sh),
+    # so file edits are allowed on whatever target file the developer approved; keep shell off.
     doc: dict[str, Any] = {
         "permissions": {
-            "deny": deny,
+            "deny": ["Bash(*)"],
         }
     }
     if cfg["mcpServers"]:

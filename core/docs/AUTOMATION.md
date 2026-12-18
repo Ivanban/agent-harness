@@ -124,8 +124,8 @@ Output your report directly as your final response. First line must be exactly `
 
 ## Spec Applier
 
-Runs only after the developer explicitly approves an option (`[1..N]`) or a wording batch (`[a]` in `scripts/run-plan.sh answer`). Locked by `.claude/spec-editor-settings.json` to `docs/spec/**` and `planning/QUESTIONS.md` only (no shell).
+Runs only after the developer explicitly approves an option (`[1..N]`), a wording batch (`[a]` in `scripts/run-plan.sh answer`), or an inline session (`[d]`). Shell access is disabled by `.claude/spec-editor-settings.json`, while file edits are permitted on whatever target file(s) the developer-approved option or wording entry names (including `docs/spec/**`, project rules such as `docs/*-rules.md`, or other referenced project files) plus `planning/QUESTIONS.md`.
 
-- **Exact scope.** Apply only the approved spec patch (or each `Severity: wording` entry's `Proposed wording`) to `docs/spec/`, following `.harness/core/docs/DOC-FORMAT.md`. Never renumber or rename published rule IDs, and never make unrelated spec changes.
+- **Exact scope.** Apply only the approved patch (or each `Severity: wording` entry's `Proposed wording`) to its target file(s) (following `.harness/core/docs/DOC-FORMAT.md` for `docs/spec/`). Never renumber or rename published rule IDs, and never make unrelated edits.
 - **Decisions log.** Append a concise entry to `docs/spec/DECISIONS.md` (under `## <spec-file>`) only when the approved option is a permanent architectural or product ruling—never for wording-only edits.
 - **Clean up.** Remove the answered question(s) from `planning/QUESTIONS.md` without modifying any other open questions.

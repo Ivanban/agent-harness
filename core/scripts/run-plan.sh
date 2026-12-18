@@ -291,6 +291,25 @@ commit_spec_changes() { # commit_msg
     fi
 }
 
+# Commits only files changed since snap_json (leaving any pre-existing WIP untouched).
+commit_approved_changes() { # snap_json commit_msg
+    ca_snap="$1"; ca_msg="$2"
+    ca_list="$ARBITER_DIR/commit-paths-$$.txt"
+    arbiter_py changed-since "$ca_snap" > "$ca_list"
+    if [ ! -s "$ca_list" ]; then
+        rm -f "$ca_list"
+        return 1
+    fi
+    set --
+    while IFS= read -r p; do
+        [ -n "$p" ] && set -- "$@" "$p"
+    done < "$ca_list"
+    rm -f "$ca_list"
+    [ "$#" -gt 0 ] || return 1
+    git add -- "$@" && git commit -q -m "$ca_msg" -- "$@" || die "Failed to commit approved changes ($ca_msg)."
+    return 0
+}
+
 # Runs the read-only Spec Arbiter on one blocking question.
 # Sets ARBITER_MD and ARBITER_VERDICT (resolved | needs-human).
 run_arbiter_for_question() { # tag q_id q_heading task_file
@@ -332,8 +351,8 @@ apply_spec_option() { # tag q_id q_heading arbiter_md opt_num
     arbiter_py extract-option "$ap_md" "$ap_opt" > "$ap_chosen" || return 1
 
     log "Spec Applier ($ap_qid): applying option $ap_opt"
-    arbiter_py snapshot-tree "$ap_snap" --allow "docs/spec/**" --allow "planning/QUESTIONS.md"
-    if ! claude -p "Act as the Spec Applier ($AUTOMATION_DOC, Spec Applier). Apply the exact approved option in $ap_chosen to docs/spec/ (following ${HARNESS_REL_DIR}/core/docs/DOC-FORMAT.md) and remove the answered question \"$ap_heading\" from $QUESTIONS. Do not make any other edits." \
+    arbiter_py snapshot-tree "$ap_snap"
+    if ! claude -p "Act as the Spec Applier ($AUTOMATION_DOC, Spec Applier). Apply the exact developer-approved option in $ap_chosen to the target file(s) it names (following ${HARNESS_REL_DIR}/core/docs/DOC-FORMAT.md for docs/spec/) and remove the answered question \"$ap_heading\" from $QUESTIONS. Do not make any unrelated edits." \
         --model "$ARBITER_MODEL" --permission-mode acceptEdits --allowedTools "Read,Grep,Glob,Write,Edit" \
         --settings "$CLAUDE_SPEC_SETTINGS" \
         --output-format stream-json --verbose \
@@ -341,13 +360,10 @@ apply_spec_option() { # tag q_id q_heading arbiter_md opt_num
         log "Spec Applier ($ap_qid): Claude exited with an error (see $ap_log)"
         return 1
     fi
-    if ! arbiter_py verify-tree "$ap_snap" --allow "docs/spec/**" --allow "planning/QUESTIONS.md"; then
-        die "Spec Applier modified forbidden path(s) outside docs/spec/ and $QUESTIONS. Inspect git status."
-    fi
     if arbiter_py has-question "$QUESTIONS" "$ap_heading"; then
         arbiter_py remove-question "$QUESTIONS" "$ap_heading" || true
     fi
-    commit_spec_changes "Update spec for $ap_qid (option $ap_opt)"
+    commit_approved_changes "$ap_snap" "Update docs for $ap_qid (option $ap_opt)" || true
     log "Spec Applier ($ap_qid): committed option $ap_opt"
     return 0
 }
@@ -417,15 +433,12 @@ resolve_question_interactive() { # tag q_id q_heading arbiter_md
                     continue
                 fi
                 d_snap="$ARBITER_DIR/$rq_tag.discuss.snap.json"
-                arbiter_py snapshot-tree "$d_snap" --allow "docs/spec/**" --allow "planning/QUESTIONS.md"
+                arbiter_py snapshot-tree "$d_snap"
                 claude --model "$ARBITER_MODEL" --settings "$CLAUDE_SPEC_SETTINGS" \
-                    "Let's resolve this open question from $QUESTIONS: \"$rq_heading\". Read $rq_md first for the cross-spec analysis and options. Discuss with me, then once we agree, update docs/spec/ (following ${HARNESS_REL_DIR}/core/docs/DOC-FORMAT.md) and remove the question from $QUESTIONS." \
+                    "Let's resolve this open question from $QUESTIONS: \"$rq_heading\". Read $rq_md first for the cross-spec analysis and options. Discuss with me, then once we agree, update the target file(s) we agree on (following ${HARNESS_REL_DIR}/core/docs/DOC-FORMAT.md for docs/spec/) and remove the question from $QUESTIONS." \
                     < /dev/tty > /dev/tty 2>&1 || true
-                if ! arbiter_py verify-tree "$d_snap" --allow "docs/spec/**" --allow "planning/QUESTIONS.md"; then
-                    printf 'Warning: files outside docs/spec/ and %s changed during discussion. Inspect git status.\n' "$QUESTIONS" > /dev/tty
-                fi
                 if ! arbiter_py has-question "$QUESTIONS" "$rq_heading"; then
-                    commit_spec_changes "Update spec for $rq_qid (inline design)"
+                    commit_approved_changes "$d_snap" "Update docs for $rq_qid (inline design)" || true
                     log "Developer resolved $rq_qid via inline Claude session"
                     RESOLVE_OUTCOME=manual
                     return
@@ -940,16 +953,17 @@ answer() {
                         w_tag="wording-$(date '+%H%M%S')"
                         w_log="$RUN_DIR/logs/spec-apply-$w_tag.log"
                         w_snap="$ARBITER_DIR/$w_tag.snap.json"
-                        arbiter_py snapshot-tree "$w_snap" --allow "docs/spec/**" --allow "planning/QUESTIONS.md"
-                        if claude -p "Act as the Spec Applier ($AUTOMATION_DOC, Spec Applier). Apply every 'Severity: wording' entry in $QUESTIONS to docs/spec/ (following ${HARNESS_REL_DIR}/core/docs/DOC-FORMAT.md) using each entry's Proposed wording, and remove the applied wording entries from $QUESTIONS. Leave any blocking questions untouched. Do not make any other edits." \
+                        arbiter_py snapshot-tree "$w_snap"
+                        if claude -p "Act as the Spec Applier ($AUTOMATION_DOC, Spec Applier). The developer approved applying every 'Severity: wording' entry in $QUESTIONS. Apply each entry's Proposed wording to the target file it names (following ${HARNESS_REL_DIR}/core/docs/DOC-FORMAT.md for docs/spec/), and remove the applied wording entries from $QUESTIONS. Leave any blocking questions untouched. Do not make any unrelated edits." \
                             --model "$ARBITER_MODEL" --permission-mode acceptEdits --allowedTools "Read,Grep,Glob,Write,Edit" \
                             --settings "$CLAUDE_SPEC_SETTINGS" \
                             --output-format stream-json --verbose \
                             > "$w_log" 2>&1; then
-                            arbiter_py verify-tree "$w_snap" --allow "docs/spec/**" --allow "planning/QUESTIONS.md" || \
-                                die "Spec Applier modified forbidden path(s) outside docs/spec/ and $QUESTIONS. Inspect git status."
-                            commit_spec_changes "Apply spec wording notes"
-                            log "Applied wording-only spec notes"
+                            if commit_approved_changes "$w_snap" "Apply wording notes"; then
+                                log "Applied wording-only notes"
+                            else
+                                printf 'Warning: Spec Applier made no changes (see %s).\n' "$w_log" > /dev/tty
+                            fi
                             break
                         else
                             printf 'Spec Applier failed (see %s). Choose another option.\n' "$w_log" > /dev/tty
@@ -976,14 +990,11 @@ answer() {
                             continue
                         fi
                         w_snap="$ARBITER_DIR/wording-discuss.snap.json"
-                        arbiter_py snapshot-tree "$w_snap" --allow "docs/spec/**" --allow "planning/QUESTIONS.md"
+                        arbiter_py snapshot-tree "$w_snap"
                         claude --model "$ARBITER_MODEL" --settings "$CLAUDE_SPEC_SETTINGS" \
-                            "Let's review and apply the 'Severity: wording' notes in $QUESTIONS to docs/spec/ (following ${HARNESS_REL_DIR}/core/docs/DOC-FORMAT.md), then remove the applied entries from $QUESTIONS." \
+                            "Let's review and apply the 'Severity: wording' notes in $QUESTIONS to the target file(s) they name (following ${HARNESS_REL_DIR}/core/docs/DOC-FORMAT.md for docs/spec/), then remove the applied entries from $QUESTIONS." \
                             < /dev/tty > /dev/tty 2>&1 || true
-                        if ! arbiter_py verify-tree "$w_snap" --allow "docs/spec/**" --allow "planning/QUESTIONS.md"; then
-                            printf 'Warning: files outside docs/spec/ and %s changed during discussion. Inspect git status.\n' "$QUESTIONS" > /dev/tty
-                        fi
-                        commit_spec_changes "Apply spec wording notes (inline design)"
+                        commit_approved_changes "$w_snap" "Apply wording notes (inline design)" || true
                         break
                         ;;
                     s|S)

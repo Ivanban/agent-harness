@@ -463,6 +463,15 @@ def cmd_snapshot_tree(out_json: Path, allow_globs: list[str]) -> int:
     return 0
 
 
+def cmd_changed_since(snapshot_json: Path, allow_globs: list[str]) -> int:
+    before: dict[str, str] = json.loads(snapshot_json.read_text(encoding="utf-8"))
+    after = collect_disallowed_state(allow_globs)
+    for k in sorted(set(before.keys()) | set(after.keys())):
+        if before.get(k) != after.get(k):
+            print(k)
+    return 0
+
+
 def cmd_verify_tree(snapshot_json: Path, allow_globs: list[str]) -> int:
     before: dict[str, str] = json.loads(snapshot_json.read_text(encoding="utf-8"))
     after = collect_disallowed_state(allow_globs)
@@ -520,6 +529,8 @@ def main(argv: list[str]) -> int:
         return cmd_build_chat_brief(q_p, arb, base, include_wording=include_wording)
     if cmd == "snapshot-tree" and len(argv) >= 3:
         return cmd_snapshot_tree(Path(argv[2]), parse_allow_args(argv[3:]))
+    if cmd == "changed-since" and len(argv) >= 3:
+        return cmd_changed_since(Path(argv[2]), parse_allow_args(argv[3:]))
     if cmd == "verify-tree" and len(argv) >= 3:
         return cmd_verify_tree(Path(argv[2]), parse_allow_args(argv[3:]))
 
