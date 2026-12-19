@@ -6,7 +6,7 @@
 # Usage:
 #   scripts/run-plan.sh plan "<what to plan>"   Planner writes the tasks, then stops for your OK
 #   scripts/run-plan.sh execute                 Runs every pending task, then the final review
-#   scripts/run-plan.sh review [--redo|--full]  Runs the final review (--redo repeats last; --full reviews from branch base)
+#   scripts/run-plan.sh review [--redo|--full]  Runs the final review (--redo repeats last; --full reviews from branch base + full UI tests)
 #   scripts/run-plan.sh signoff [--resume]      (alias: approve) Review Sign-off Brief -> [a] approve & finish or [f] submit feedback
 #   scripts/run-plan.sh answer                  Resolves open blocking questions (via Spec Arbiter) and wording notes
 #   scripts/run-plan.sh qa [--resume]           Legacy/optional: process a plan's structured QA file when PLAN.md sets QA:
@@ -392,7 +392,16 @@ deferred_tester_id() {
 }
 is_ui_test_task() { grep -qE '^Verification:[[:space:]]*ui-test([[:space:]]|$|\()' "$1"; }
 ui_test_suite() {
-    sed -n 's/^Verification:[[:space:]]*ui-test[[:space:]]*(\([^)]*\)).*/\1/p' "$1" | head -1 | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr -d '`'
+    sed -n 's/^Verification:[[:space:]]*ui-test[[:space:]]*(\([^)]*\)).*/\1/p' "$1" \
+        | head -1 \
+        | tr -d '`' \
+        | sed 's/[[:space:]]*,[[:space:]]*/,/g; s/^[[:space:],]*//; s/[[:space:],]*$//; s/,,*/,/g'
+}
+# Returns 0 if a --changed ui-test.sh log indicates UI tests were skipped (no suites affected).
+ui_tests_skipped() {
+    grep -qiE \
+        '(skip(ping|ped)?[[:space:]:-]+(ui[[:space:]]+(test|suite)|no[[:space:]])|ui[[:space:]]+(test|suite)s?[[:space:]]+skipped|no[[:space:]]+(affected[[:space:]]+|matching[[:space:]]+)?(ui[[:space:]-]+(suites?|tests?|files?|changes?|impacting|related)|suites?[[:space:]]+(affected|matched|to run))|0[[:space:]]+(ui[[:space:]]+)?suites?)' \
+        "$1"
 }
 
 # Rows of the active QA round's Results table(s): number<TAB>result (lowercase, trimmed)<TAB>1 if "What you saw" has text.
@@ -909,24 +918,43 @@ review() {
     # The checks are scripted: run them here, not in the reviewer.
     check_log="$RUN_DIR/logs/review-check-$tag.log"
     scripts/check.sh > "$check_log" 2>&1 || die "scripts/check.sh failed before review $tag. See $check_log"
+    # Round 1 reviews the whole run; later rounds, and every review after a QA round, review only the fix tasks.
+    review_base=$(cat "$BASE_FILE")
+    scope="Base commit: $review_base."
+    if [ "$mode" != "--full" ] && { [ "$round" -gt 1 ] || [ "$qround" -gt 0 ]; } && [ -n "$prev_base" ]; then
+        review_base="$prev_base"
+        scope="Fix round ($AUTOMATION_DOC, Reviewer, Fix rounds). Base commit: $prev_base. Previous review: $prev_file."
+    fi
     ui_test_note=""
-    # Review always runs the full UI test suite as the regression gate.
+    # Normal reviews run scoped UI tests (--changed <base>) when supported; --full always runs the full regression gate.
     if [ -x scripts/ui-test.sh ]; then
         ui_test_log="$RUN_DIR/logs/review-ui-test-$tag.log"
-        log "Review round $tag: running scripts/ui-test.sh"
-        if scripts/ui-test.sh > "$ui_test_log" 2>&1; then
-            ui_test_note=" UI tests log: $ui_test_log (passed)."
+        if [ "$mode" != "--full" ] && grep -q -- '--changed' scripts/ui-test.sh 2>/dev/null; then
+            log "Review round $tag: running scoped UI tests (scripts/ui-test.sh --changed $review_base)"
+            if scripts/ui-test.sh --changed "$review_base" > "$ui_test_log" 2>&1; then
+                if ui_tests_skipped "$ui_test_log"; then
+                    log "Review round $tag: scoped UI tests skipped (no UI suites affected since $review_base)"
+                    ui_test_note=" UI tests log: $ui_test_log (skipped — scoped --changed $review_base found no affected UI suites; run scripts/run-plan.sh review --full for the full regression gate)."
+                else
+                    log "Review round $tag: scoped UI tests passed"
+                    ui_test_note=" UI tests log: $ui_test_log (passed, scoped --changed $review_base)."
+                fi
+            else
+                log "Review round $tag: scoped UI tests failed (see $ui_test_log); passing failure log to Reviewer"
+                ui_test_note=" UI tests log: $ui_test_log (FAILED, scoped --changed $review_base — inspect every failure, diagnose app vs test bug, and issue VERDICT: fix or VERDICT: needs-developer)."
+            fi
         else
-            log "Review round $tag: scripts/ui-test.sh failed (see $ui_test_log); passing failure log to Reviewer"
-            ui_test_note=" UI tests log: $ui_test_log (FAILED — inspect every failure, diagnose app vs test bug, and issue VERDICT: fix or VERDICT: needs-developer)."
+            log "Review round $tag: running full UI tests (scripts/ui-test.sh)"
+            if scripts/ui-test.sh > "$ui_test_log" 2>&1; then
+                log "Review round $tag: full UI tests passed"
+                ui_test_note=" UI tests log: $ui_test_log (passed, full suite)."
+            else
+                log "Review round $tag: full UI tests failed (see $ui_test_log); passing failure log to Reviewer"
+                ui_test_note=" UI tests log: $ui_test_log (FAILED, full suite — inspect every failure, diagnose app vs test bug, and issue VERDICT: fix or VERDICT: needs-developer)."
+            fi
         fi
     fi
     last=""; [ "$round" -gt "$MAX_REVIEW_ROUNDS" ] && last=" This is the last review round."
-    # Round 1 reviews the whole run; later rounds, and every review after a QA round, review only the fix tasks.
-    scope="Base commit: $(cat "$BASE_FILE")."
-    if [ "$mode" != "--full" ] && { [ "$round" -gt 1 ] || [ "$qround" -gt 0 ]; } && [ -n "$prev_base" ]; then
-        scope="Fix round ($AUTOMATION_DOC, Reviewer, Fix rounds). Base commit: $prev_base. Previous review: $prev_file."
-    fi
     q=$(questions_sum)
     before_q="$ARBITER_DIR/review-$tag-before.txt"
     arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"

@@ -23,7 +23,7 @@ flowchart LR
         Exec["3. Execute (Coding / Test)<br/>Executor / Tester"]
         Check["Scripted Gates<br/>check.sh + ui-test.sh + commit"]
         Spike["Spike Gate<br/>(Human validates)"]
-        Review["4. Review (Reviewer)<br/>diff, full UI tests, previews"]
+        Review["4. Review (Reviewer)<br/>diff, UI tests, previews"]
         Signoff["5. Human Sign-off<br/>run-plan.sh signoff"]
         Feedback["5b. Feedback Planner<br/>fix + regression test tasks"]
     end
@@ -139,7 +139,7 @@ Every automated role is constrained twice: **at runtime** (runner permissions/mo
 |---|---|
 | `unit` | Pure logic paired with a separate `Role: Tester` task; runs full `scripts/check.sh`. |
 | `unit (tests: <id>)` | Executor intentionally changes tested APIs; runs `scripts/check.sh --build-only` on the executor task and full tests on paired Tester `<id>`. |
-| `ui-test` / `ui-test (<Suite>)` | Runs `scripts/ui-test.sh --only <Suite>` (or full `ui-test.sh`) on the Tester task; Review always runs the full suite as the regression gate. |
+| `ui-test` / `ui-test (<Suite>[, <SuiteB>])` | Runs `scripts/ui-test.sh --only <Suite[,SuiteB]>` (or full `ui-test.sh`) on the Tester task; normal review rounds run `--changed <base>` when supported, while `review --full` always runs the full suite as the regression gate. |
 | `preview` | Visual output checked by the Reviewer using the stack's preview tool. |
 | `build-only` | Pure glue/wiring verified by `scripts/build.sh` and linters. |
 | `device` / `manual` | Real-environment behavior automation cannot cover; surfaced in the Reviewer's `## Sign-off Brief` under *Spot-check manually* for Step 5 (`signoff`). |

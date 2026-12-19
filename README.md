@@ -21,7 +21,7 @@ flowchart LR
     Check -->|next task| Exec
     Check -->|spike| Spike["Spike Gate (Human validates)"]
     Spike -->|resume| Exec
-    Check -->|0 pending| Review["4. Review (Reviewer) — diff, full UI tests, previews"]
+    Check -->|0 pending| Review["4. Review (Reviewer) — diff, UI tests, previews"]
     Review -->|VERDICT: fix| Exec
     Review -->|VERDICT: pass| Signoff["5. Human Sign-off — run-plan.sh signoff"]
     Signoff -->|"[f] feedback"| Feedback["Feedback Planner (fixes + regression tests)"]
@@ -41,7 +41,7 @@ flowchart LR
 3. Execute & Review (scripts/run-plan.sh execute)
      ├─► Executor implements one task per fresh session → scripts/check.sh → auto-commit
      ├─► Tester writes spec-derived unit & UI/E2E tests in a separate session (never edits production code)
-     └─► Reviewer audits every commit against specs, full UI tests & previews → pass (+ Sign-off Brief) | fix | needs-developer
+     └─► Reviewer audits every commit against specs, UI tests (--changed or --full) & previews → pass (+ Sign-off Brief) | fix | needs-developer
 4. Human Sign-off & Feedback (scripts/run-plan.sh signoff)
      └─► Human reads Sign-off Brief & smoke-tests build → [a] approve & merge, or [f] submit feedback (fixes + regression tests)
 5. Merge & clean (git merge + scripts/clean-run.sh)
@@ -55,7 +55,7 @@ flowchart LR
 | **Planner** | `PLANNER_RUNNER` / `PLANNER_MODEL` | Strong reasoning | Reads specs (and `planning/run/design-brief.md`), writes tasks (`planning/tasks/pending/`) and `planning/PLAN.md` | Edits code or specs, runs shell commands |
 | **Executor** | `EXECUTOR_RUNNER` / `EXECUTOR_MODEL` (escalates to `ESCALATION_*`) | Fast or mid-tier coding | Implements one task in a fresh session, runs `scripts/build.sh`, writes `## Handover` | Commits, edits specs/harness, runs the app |
 | **Tester** | `TESTER_RUNNER` / `TESTER_MODEL` (separate session) | Mid-tier / strong coding *(avoid flash/small, esp. for UI tests)* | Writes & runs unit and UI/E2E tests strictly from spec rules (public signatures for unit tests; view structure/identifiers for UI tests) | Edits production code, alters expected values to match buggy code |
-| **Reviewer** | `REVIEWER_RUNNER` / `REVIEWER_MODEL` | Strong reasoning / audit (`>=` Executor) | Audits every task against specs, full UI test logs & previews, disposes handover risks, writes `## Sign-off Brief` | Edits production code or specs, runs the app |
+| **Reviewer** | `REVIEWER_RUNNER` / `REVIEWER_MODEL` | Strong reasoning / audit (`>=` Executor) | Audits every task against specs, UI test logs (scoped or full) & previews, disposes handover risks, writes `## Sign-off Brief` | Edits production code or specs, runs the app |
 | **Spec Arbiter** | `ARBITER_RUNNER` / `ARBITER_MODEL` (read-only) | Strong reasoning | Triages blocking questions: auto-resolves false blockers from existing specs/brief, or drafts A/B/C options + exact spec patches | Edits any file, makes product decisions |
 | **Spec Applier** | `ARBITER_RUNNER` / `ARBITER_MODEL` (locked to approved files) | Strong reasoning | Applies developer-approved options (`[1..N]`) or wording batches (`scripts/run-plan.sh answer`) to `docs/spec/` | Edits code, tests, tasks, or invents unapproved changes |
 | **Verifier** | Developer | — | Approves plans & design options, smoke-tests build, signs off or submits feedback (`signoff`), merges | — |
@@ -162,6 +162,7 @@ Then configure the four project-owned pieces:
 2. **`scripts/build.sh` and `scripts/test.sh`** (plus optional `scripts/ui-test.sh`) — implement the project contract scripts:
    - `scripts/build.sh`: compiles/typechecks and runs all linters (exits non-zero on error).
    - `scripts/test.sh [--build-only]`: runs unit tests (with `--build-only`, compiles tests without running assertions for deferred-test tasks).
+   - `scripts/ui-test.sh [--only <Suite[,SuiteB]> | --changed <base>]` *(optional)*: runs end-to-end UI tests (scoped per task with `--only`, scoped to affected suites on normal review rounds with `--changed <base>` when supported, and full on `review --full`).
 3. **`scripts/automation.env`** — choose each role's CLI runner (`*_RUNNER`), model (`*_MODEL`), retry limits, and optional `NTFY_TOPIC`. This file is project-owned and never overwritten by `init.sh` or `scripts/update-harness.sh`.
 4. **`docs/project-rules.md`** (or `docs/<stack>-rules.md`) — document your folder layout, architecture boundaries, and project-specific rules.
 
@@ -210,7 +211,7 @@ scripts/run-plan.sh execute
 - Runs `scripts/check.sh` (plus scoped `scripts/ui-test.sh` for UI test tasks) and verifies role path boundaries after each attempt.
 - Commits each passing task and moves it to `planning/tasks/done/`.
 - Automatically runs the Spec Arbiter on any blocking question: false blockers resolve from existing specs and retry silently; real product decisions prompt `[1..N]` (apply option & resume), `[c]` (copy synced brief for your Design Chat), `[d]` (inline session), `[s]` (park & continue independent tasks), or `[q]` (stop).
-- Automatically runs the final code review (including full `scripts/ui-test.sh`) when no pending tasks remain (re-run manually with `scripts/run-plan.sh review [--redo|--full]`). When it passes, the Reviewer writes a concise `## Sign-off Brief` listing what changed, automated checks passed, and only the few items (if any) that need manual spot-checking.
+- Automatically runs the final code review (running `scripts/ui-test.sh --changed <base>` when supported, or full `scripts/ui-test.sh` on `review --full`) when no pending tasks remain (re-run manually with `scripts/run-plan.sh review [--redo|--full]`). When it passes, the Reviewer writes a concise `## Sign-off Brief` listing what changed, automated checks passed, and only the few items (if any) that need manual spot-checking.
 - Resolve any parked blocking questions or accumulated `wording`-only spec notes in one sweep with:
   ```sh
   scripts/run-plan.sh answer

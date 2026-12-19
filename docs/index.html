@@ -729,7 +729,7 @@
               <rect class="node-border" width="212" height="100" rx="10" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.8" />
               <rect width="212" height="100" rx="10" fill="var(--chart-2)" fill-opacity="0.12" pointer-events="none" />
               <text x="12" y="24" fill="var(--chart-2)" font-size="12" font-weight="700">4. REVIEW (REVIEWER)</text>
-              <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">Audit + Full UI Tests</text>
+              <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">Audit + UI Tests</text>
               <text x="12" y="66" fill="var(--muted)" font-size="12">diff, previews, Sign-off Brief</text>
               <text x="12" y="84" class="mono" fill="var(--muted)" font-size="12">pass | fix | needs-dev</text>
             </g>
@@ -865,7 +865,7 @@
             <text x="78" y="488" fill="var(--chart-4)" font-size="12" font-weight="700">6. CHECK.SH (+ UI-TEST.SH)</text>
             <text x="78" y="507" fill="var(--fg)" font-size="12">sync --check + 4k token budget + build.sh + test.sh</text>
             <text x="78" y="524" fill="var(--muted)" font-size="12">• Deferred tests → check.sh --build-only</text>
-            <text x="78" y="541" fill="var(--muted)" font-size="12">• ui-test (Suite) → ui-test.sh --only Suite</text>
+            <text x="78" y="541" fill="var(--muted)" font-size="12">• ui-test (S1, S2) → ui-test.sh --only S1,S2</text>
 
             <!-- Fail loop on LEFT margin -->
             <path d="M 64 323 L 34 323" fill="none" stroke="var(--error)" stroke-width="1.5" stroke-dasharray="4 3" />
@@ -1081,8 +1081,8 @@
               <p class="muted">Pure logic paired with a separate <code>Role: Tester</code> task. Deferred form runs <code>check.sh --build-only</code> until the paired Tester runs.</p>
             </div>
             <div class="verify-card">
-              <div class="verify-title mono">ui-test / ui-test (Suite)</div>
-              <p class="muted">Runs <code>scripts/ui-test.sh --only Suite</code> during task execution; Review always runs the full UI test suite as the regression gate.</p>
+              <div class="verify-title mono">ui-test / ui-test (Suite[, S2])</div>
+              <p class="muted">Runs <code>scripts/ui-test.sh --only Suite[,S2]</code> on the Tester task; normal review runs <code>--changed &lt;base&gt;</code> when supported (skipping non-UI changes), while <code>review --full</code> runs the full regression gate.</p>
             </div>
             <div class="verify-card">
               <div class="verify-title mono">preview / build-only</div>
@@ -1256,7 +1256,7 @@
         badge: 'STAGE 3b • SCRIPTED GATES',
         title: 'Automated Verification & Auto-Commit',
         summary: 'After every agent attempt, run-plan.sh (never the agent) checks questions, file path boundaries, handover presence, sync drift, context budget, build/linters, unit tests, and scoped UI tests — then commits and moves the task to done/.',
-        command: 'verify_changed_paths → check.sh [--build-only] → ui-test.sh [--only Suite] → git commit',
+        command: 'verify_changed_paths → check.sh [--build-only] → ui-test.sh [--only Suite[,S2]] → git commit',
         runner: 'Shell + Python (harness-config.py, check.sh)',
         inputs: ['Working tree diff', 'Active task Verification: header'],
         outputs: ['Commit on auto/* moving task to planning/tasks/done/', 'planning/run/status.tsv updated', 'Failure feedback log passed into next retry attempt'],
@@ -1277,12 +1277,12 @@
       review: {
         badge: 'STAGE 4 • REVIEWER AGENT',
         title: 'Final Code, UI Test & Spec Review Gate',
-        summary: 'Runs automatically when pending tasks hit 0 (or manually via review [--redo|--full]). Script runs preflight, check.sh, and full ui-test.sh first, then Reviewer audits the diff against every spec rule, renders stack previews, disposes handover Risks, and writes a concise ## Sign-off Brief.',
+        summary: 'Runs automatically when pending tasks hit 0 (or manually via review [--redo|--full]). Script runs preflight, check.sh, and scripts/ui-test.sh (--changed <base> on normal rounds when supported, skipping non-UI changes; full suite on --full), then Reviewer audits the diff against every spec rule, renders stack previews, disposes handover Risks, and writes a concise ## Sign-off Brief.',
         command: 'scripts/run-plan.sh review [--redo|--full]',
         runner: 'REVIEWER_RUNNER / REVIEWER_MODEL (recommended: strong reasoning/audit model >= Executor)',
-        inputs: ['Base commit..HEAD diff', 'Scripted check.sh & full ui-test.sh logs', 'All done/ task handovers'],
+        inputs: ['Base commit..HEAD diff', 'Scripted check.sh & ui-test.sh logs (scoped or full)', 'All done/ task handovers'],
         outputs: ['planning/reviews/YYYY-MM-DD-auto-review-<tag>.md (+ ## Sign-off Brief)', 'VERDICT: pass → Ready for human sign-off', 'VERDICT: fix → writes fix tasks & loops to execute (up to MAX_REVIEW_ROUNDS)', 'VERDICT: needs-developer → triggers Spec Arbiter / notifies human'],
-        notes: 'Round 1 reviews the entire branch; later fix rounds and post-feedback reviews scope only to fix commits since the previous review.',
+        notes: 'Round 1 reviews the entire branch; fix rounds and post-feedback reviews scope both the diff and --changed UI tests to commits since the previous review. Run review --full for the full UI regression gate.',
         files: ['core/scripts/run-plan.sh (review)', 'core/docs/AUTOMATION.md', 'stacks/<name>/automation.md']
       },
       qa: {
@@ -1360,7 +1360,7 @@
         edges: null
       },
       happy: {
-        caption: 'Happy Path: Design specs on main → Plan → Mandatory Human Approval → Execute all tasks → Review + full UI tests pass → Human Sign-off [a] → Merge & Clean.',
+        caption: 'Happy Path: Design specs on main → Plan → Mandatory Human Approval → Execute all tasks → Review + UI tests pass (scoped --changed or --full) → Human Sign-off [a] → Merge & Clean.',
         nodes: ['design', 'plan', 'plan-gate', 'execute', 'check-commit', 'review', 'qa', 'merge'],
         edges: ['design-plan', 'plan-gate', 'gate-exec', 'exec-check', 'check-loop', 'check-review', 'review-qa', 'qa-merge']
       },

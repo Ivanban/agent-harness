@@ -5,6 +5,7 @@ Reusable stack rules for Swift 6 and SwiftUI iOS projects. Read alongside `AGENT
 ## Swift and platform rules (beyond tooling)
 
 - **Testing:** Unit tests use Swift Testing (`import Testing`), never `XCTest` (mark code defects with `withKnownIssue` + spec rule ID). UI tests use `XCTestCase` + `XCUIAutomation` (`XCTExpectFailure` + spec rule ID; Xcode 27.3 `FB25692723` breaks sequential Swift Testing UI launches). Name the simulator used in the handover.
+  - **Fast UI tests:** Keep `XCTestCase` classes balanced (~2–4 cohesive test methods, 1 cold launch per test) for `xcodebuild` parallel simulator clones; disable animations under `#if DEBUG` `--ui-testing`; prefer immediate-check polling over XCUI's `waitForExistence`/`waitForNonExistence` (~1s initial poll delay); avoid `.accessibilityIdentifier` on SwiftUI containers wrapping identified children; tap `Form` `Toggle`s via `toggle.switches.firstMatch`; dismiss iOS 26+ popover `confirmationDialog` Cancel by tapping outside.
 - **Models:** Domain and model types are `Sendable` value types (`struct` or `enum`).
 - **Synchronized folders:** When the app target uses Xcode synchronized folders, new files are picked up automatically without editing `project.pbxproj`.
 - **Recent Apple APIs:** Confirm recent iOS/Apple framework signatures in official Apple docs (Sosumi MCP / Xcode docs) first.

@@ -116,6 +116,8 @@ def test_stack_none_isolation() -> None:
         assert "Verification: unit" in tester_md and "never function bodies" in tester_md, tester_md
         assert "Verification: ui-test" in tester_md and "view/UI files" in tester_md, tester_md
         assert "Verification: ui-test (<Suite>)" in tester_md and "--only <Suite>" in tester_md, tester_md
+        assert "Verification: ui-test (<SuiteA>, <SuiteB>)" in tester_md and "--only <SuiteA,SuiteB>" in tester_md, tester_md
+        assert "--changed <base>" in tester_md and "review --full" in tester_md, tester_md
 
         spec_settings = json.loads((tmp / ".claude" / "spec-editor-settings.json").read_text(encoding="utf-8"))
         denies = spec_settings["permissions"]["deny"]
@@ -163,6 +165,15 @@ def test_ios_stack_pack() -> None:
         # defaultProjectRules from stacks/ios-swift/stack.json
         assert (tmp / "docs" / "ios-rules.md").is_file()
         run(["python3", str(tmp / ".harness" / "bin" / "sync.py"), "--check"], cwd=tmp)
+
+        # Context size budget stays green with AGENTS.md + CLAUDE.md + ios-swift/rules.md + docs/ios-rules.md
+        (tmp / "scripts" / "build.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (tmp / "scripts" / "test.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (tmp / "scripts" / "build.sh").chmod(0o755)
+        (tmp / "scripts" / "test.sh").chmod(0o755)
+        chk = run(["scripts/check.sh"], cwd=tmp).stdout
+        assert "ok: AGENTS.md CLAUDE.md" in chk and "of 4000 tokens" in chk, chk
+        assert "warning: AGENTS.md" not in chk, chk
 
         # Default toolVars expansion from stack.json
         env = dict(os.environ, HARNESS_PROJECT_ROOT=str(tmp))
@@ -824,13 +835,17 @@ def test_ui_test_suite_scoping() -> None:
         (proj / "planning" / "run").mkdir(parents=True, exist_ok=True)
         base_sha = run(["git", "rev-parse", "HEAD"], cwd=proj).stdout.strip()
         (proj / "planning" / "run" / "base-auto-ui-scope").write_text(base_sha + "\n", encoding="utf-8")
-        (proj / "planning" / "PLAN.md").write_text("# Plan\n\n- 001\n- 002\n", encoding="utf-8")
+        (proj / "planning" / "PLAN.md").write_text("# Plan\n\n- 001\n- 002\n- 003\n", encoding="utf-8")
         (proj / "planning" / "tasks" / "pending" / "001-scoped-ui.md").write_text(
             "# 001 — Scoped UI test\nRole: Tester\nVerification: ui-test (TimerFlowUITests)\n\n## Goal\nTest timer flow.\n",
             encoding="utf-8",
         )
-        (proj / "planning" / "tasks" / "pending" / "002-bare-ui.md").write_text(
-            "# 002 — Bare UI test\nRole: Tester\nVerification: ui-test\n\n## Goal\nTest all flows.\n",
+        (proj / "planning" / "tasks" / "pending" / "002-multi-suite-ui.md").write_text(
+            "# 002 — Multi-suite UI test\nRole: Tester\nVerification: ui-test ( `TimerFlowUITests` ,  SettingsFlowUITests )\n\n## Goal\nTest balanced suites.\n",
+            encoding="utf-8",
+        )
+        (proj / "planning" / "tasks" / "pending" / "003-bare-ui.md").write_text(
+            "# 003 — Bare UI test\nRole: Tester\nVerification: ui-test\n\n## Goal\nTest all flows.\n",
             encoding="utf-8",
         )
         run(["git", "add", "-A"], cwd=proj)
@@ -874,12 +889,160 @@ def test_ui_test_suite_scoping() -> None:
         assert res.returncode == 0, f"execute failed:\n{res.stdout}\n{res.stderr}"
         invocations = ui_log.read_text(encoding="utf-8").splitlines()
         assert invocations == [
-            "--only TimerFlowUITests",  # Task 001: scoped Verification: ui-test (TimerFlowUITests)
-            "",                         # Task 002: bare Verification: ui-test
-            "",                         # Review gate: always runs full scripts/ui-test.sh
+            "--only TimerFlowUITests",                      # Task 001: single suite
+            "--only TimerFlowUITests,SettingsFlowUITests",  # Task 002: comma-separated multi-suite (trimmed)
+            "",                                             # Task 003: bare Verification: ui-test
+            "",                                             # Review gate: full when ui-test.sh lacks --changed
         ], invocations
 
     print("PASS: test_ui_test_suite_scoping")
+
+
+def test_review_scoped_ui_tests() -> None:
+    """Verifies review() runs --changed <review_base> on normal/fix rounds when supported,
+    reports skipped UI tests accurately to the Reviewer, and runs full ui-test.sh on --full."""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        fake_bin = tmp / "fakebin"
+        fake_bin.mkdir()
+        proj = tmp / "proj"
+        proj.mkdir()
+
+        run(["git", "init", "-q", "-b", "main"], cwd=proj)
+        run(["git", "config", "user.email", "test@example.com"], cwd=proj)
+        run(["git", "config", "user.name", "Test"], cwd=proj)
+        (proj / ".harness").symlink_to(HARNESS_ROOT)
+        run(["sh", str(proj / ".harness" / "bin" / "init.sh"), "--stack", "none", "--name", "ScopedUiApp"], cwd=proj)
+
+        (proj / "scripts" / "build.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (proj / "scripts" / "test.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        ui_log = tmp / "ui-invocations.log"
+        # Advertises --changed: runs UI suite when ui/ changed since <base>, skips with exit 0 for core-only changes.
+        (proj / "scripts" / "ui-test.sh").write_text(
+            f"#!/bin/sh\n"
+            f"# Usage: scripts/ui-test.sh [--only <Suite[,SuiteB]> | --changed <base>]\n"
+            f"set -eu\n"
+            f'printf "%s\\n" "$*" >> "{ui_log}"\n'
+            f'if [ "${{1:-}}" = "--changed" ]; then\n'
+            f'    base="${{2:?missing base}}"\n'
+            f'    if git diff --name-only "$base"..HEAD | grep -q "^src/ui/"; then\n'
+            f'        echo "Running scoped UI tests (--changed $base): MainUITests"\n'
+            f"        echo \"Test Case '-[MainUITests testOptional]' skipped (0.005 seconds)\"\n"
+            f'        echo "Executed 4 tests, with 1 test skipped and 0 failures"\n'
+            f"        exit 0\n"
+            f"    else\n"
+            f'        echo "Skipping UI tests: no UI suites affected since $base"\n'
+            f"        exit 0\n"
+            f"    fi\n"
+            f"fi\n"
+            f'echo "Running full UI test suite"\n'
+            f"exit 0\n",
+            encoding="utf-8",
+        )
+        for s in ("build.sh", "test.sh", "ui-test.sh"):
+            (proj / "scripts" / s).chmod(0o755)
+        (proj / "src" / "ui").mkdir(parents=True)
+        (proj / "src" / "core").mkdir(parents=True)
+        (proj / "src" / "ui" / "view.txt").write_text("v0\n", encoding="utf-8")
+        (proj / "src" / "core" / "engine.txt").write_text("v0\n", encoding="utf-8")
+        run(["git", "add", "-A"], cwd=proj)
+        run(["git", "commit", "-q", "-m", "Initial project"], cwd=proj)
+
+        run(["git", "checkout", "-q", "-b", "auto/scoped-review"], cwd=proj)
+        (proj / "planning" / "run").mkdir(parents=True, exist_ok=True)
+        branch_base = run(["git", "rev-parse", "HEAD"], cwd=proj).stdout.strip()
+        (proj / "planning" / "run" / "base-auto-scoped-review").write_text(branch_base + "\n", encoding="utf-8")
+        (proj / "planning" / "PLAN.md").write_text("# Plan\n\n- 001\n", encoding="utf-8")
+        (proj / "planning" / "tasks" / "pending" / "001-ui-feature.md").write_text(
+            "# 001 — UI feature\nVerification: build-only\n\n## Goal\nUpdate UI.\n",
+            encoding="utf-8",
+        )
+        run(["git", "add", "-A"], cwd=proj)
+        run(["git", "commit", "-q", "-m", "Add plan"], cwd=proj)
+
+        mock_oc = fake_bin / "opencode"
+        mock_oc.write_text(
+            "#!/usr/bin/env python3\n"
+            "import re, sys\n"
+            "from pathlib import Path\n"
+            "prompt = sys.argv[-1]\n"
+            "tf = Path(re.search(r'Run task (\\S+)', prompt).group(1))\n"
+            "if '001-ui-feature.md' in str(tf):\n"
+            "    Path('src/ui/view.txt').write_text('v1\\n')\n"
+            "elif '002-fix-core.md' in str(tf):\n"
+            "    Path('src/core/engine.txt').write_text('v1\\n')\n"
+            "tf.write_text(tf.read_text() + '\\n## Handover\\n- **Build**: ok\\n')\n",
+            encoding="utf-8",
+        )
+        mock_oc.chmod(0o755)
+
+        prompts_log = tmp / "reviewer-prompts.jsonl"
+        mock_claude = fake_bin / "claude"
+        mock_claude.write_text(
+            f"#!/usr/bin/env python3\n"
+            f"import json, re, sys\n"
+            f"from pathlib import Path\n"
+            f"prompt = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == '-p' else ' '.join(sys.argv[1:])\n"
+            f"with open({str(prompts_log)!r}, 'a', encoding='utf-8') as fh:\n"
+            f"    fh.write(json.dumps(prompt) + '\\n')\n"
+            f"out = Path(re.search(r'Write the review to ([^.]+\\.md)', prompt).group(1))\n"
+            f"if 'Review tag: 1.' in prompt:\n"
+            f"    Path('planning/tasks/pending/002-fix-core.md').write_text('# 002 — Fix core\\nVerification: build-only\\n\\n## Goal\\nFix core.\\n')\n"
+            f"    out.write_text('VERDICT: fix\\n\\n## Findings\\n- Core tweak.\\n\\n## Checked\\nScoped UI passed.\\n')\n"
+            f"else:\n"
+            f"    out.write_text('VERDICT: pass\\n\\n## Findings\\nNone.\\n\\n## Checked\\nAll ok.\\n')\n"
+            f"print(json.dumps({{'type': 'result', 'result': 'reviewed'}}))\n",
+            encoding="utf-8",
+        )
+        mock_claude.chmod(0o755)
+
+        env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}")
+        res = subprocess.run(
+            ["scripts/run-plan.sh", "execute"],
+            cwd=proj,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            start_new_session=True,
+        )
+        assert res.returncode == 0, f"execute failed:\n{res.stdout}\n{res.stderr}"
+
+        # Commit hash of review 1 (used as prev_base for fix round 2)
+        rev1_sha = run(["git", "log", "--grep=Add automated review 1", "--format=%H", "-n", "1"], cwd=proj).stdout.strip()
+        assert rev1_sha and rev1_sha != branch_base
+
+        # Now run review --full explicitly
+        res_full = subprocess.run(
+            ["scripts/run-plan.sh", "review", "--full"],
+            cwd=proj,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            start_new_session=True,
+        )
+        assert res_full.returncode == 0, f"review --full failed:\n{res_full.stdout}\n{res_full.stderr}"
+
+        invocations = ui_log.read_text(encoding="utf-8").splitlines()
+        assert invocations == [
+            f"--changed {branch_base}",  # Round 1: scoped from branch base (UI changed -> ran)
+            f"--changed {rev1_sha}",     # Round 2 (fix round): scoped from prev_base (core-only -> skipped)
+            "",                          # review --full: full UI test suite
+        ], invocations
+
+        prompts = [json.loads(line) for line in prompts_log.read_text(encoding="utf-8").splitlines()]
+        assert len(prompts) == 3, prompts
+        assert f"(passed, scoped --changed {branch_base})" in prompts[0], prompts[0]
+        assert f"(skipped — scoped --changed {rev1_sha} found no affected UI suites" in prompts[1], prompts[1]
+        assert "(passed, full suite)" in prompts[2], prompts[2]
+
+        run_log = (proj / "planning" / "run" / "run.log").read_text(encoding="utf-8")
+        assert f"running scoped UI tests (scripts/ui-test.sh --changed {branch_base})" in run_log, run_log
+        assert f"scoped UI tests skipped (no UI suites affected since {rev1_sha})" in run_log, run_log
+        assert "running full UI tests (scripts/ui-test.sh)" in run_log, run_log
+
+    print("PASS: test_review_scoped_ui_tests")
 
 
 def test_ios_templates() -> None:
@@ -1165,6 +1328,7 @@ def main() -> int:
     test_vendored_update_lifecycle()
     test_run_plan_end_to_end()
     test_ui_test_suite_scoping()
+    test_review_scoped_ui_tests()
     test_ios_templates()
     test_pluggable_runners_and_signoff()
     print("\nALL HARNESS CHECKS PASSED")
