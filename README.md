@@ -157,12 +157,13 @@ Keep one local clone of `agent-harness` (for example `~/dev/agent-harness`), the
 ~/dev/agent-harness/bin/init.sh --stack android-kotlin
 ```
 
-Then configure the three project-owned pieces:
+Then configure the four project-owned pieces:
 1. **`harness.json`** — set `projectName`, `harness.repo`/`ref`, `sourcePaths`, `testPaths`, `protectedPaths`, `deniedShellCommands`, `mcpServers`, and `qa.target`.
-2. **`scripts/build.sh` and `scripts/test.sh`** — implement the two project contract scripts:
+2. **`scripts/build.sh` and `scripts/test.sh`** (plus optional `scripts/ui-test.sh`) — implement the project contract scripts:
    - `scripts/build.sh`: compiles/typechecks and runs all linters (exits non-zero on error).
    - `scripts/test.sh [--build-only]`: runs unit tests (with `--build-only`, compiles tests without running assertions for deferred-test tasks).
-3. **`docs/project-rules.md`** (or `docs/<stack>-rules.md`) — document your folder layout, architecture boundaries, and project-specific rules.
+3. **`scripts/automation.env`** — choose each role's CLI runner (`*_RUNNER`), model (`*_MODEL`), retry limits, and optional `NTFY_TOPIC`. This file is project-owned and never overwritten by `init.sh` or `scripts/update-harness.sh`.
+4. **`docs/project-rules.md`** (or `docs/<stack>-rules.md`) — document your folder layout, architecture boundaries, and project-specific rules.
 
 Finally, lock to upstream (if you initialized from a local clone) and verify your environment:
 
@@ -245,7 +246,7 @@ scripts/update-harness.sh --ref v1.2.0 --pin   # pin a specific tag/branch/SHA i
 scripts/check.sh
 ```
 
-Review `git diff` and commit the updated `.harness/` snapshot plus any regenerated configs.
+Review `git diff` and commit the updated `.harness/` snapshot plus any regenerated configs. Because `scripts/automation.env` is project-owned (never overwritten on updates so your runner/model choices stay intact), diff it against `.harness/core/templates/automation.env` when adopting newly added options (such as `*_RUNNER` settings).
 
 ### Iterating on `agent-harness` locally
 
