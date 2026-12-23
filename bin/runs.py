@@ -47,6 +47,7 @@ def load_sibling_module(name: str, filename: str) -> Any:
     spec = importlib.util.spec_from_file_location(name, mod_path)
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod  # dataclasses resolve string annotations through sys.modules
     spec.loader.exec_module(mod)
     return mod
 
