@@ -2,7 +2,8 @@
 # Assigns an isolated iOS Simulator (and capped UI_TEST_WORKERS) per parallel harness slot.
 # Invoked by core/scripts/run-plan.sh when HARNESS_SLOT is set; prints `export ...` lines for eval.
 # Override defaults with IOS_VERSION (default 27), SIMULATOR_BASE (default "iPhone 18 Pro"),
-# or SIMULATOR_UDID / UI_TEST_WORKERS.
+# or SIMULATOR_UDID / UI_TEST_WORKERS. Safe to call again: a worker cap set by this hook
+# (HARNESS_AUTO_UI_WORKERS=1) is recomputed for the current HARNESS_SLOTS, a developer's own value is kept.
 set -eu
 
 [ -n "${HARNESS_SLOT:-}" ] || exit 0
@@ -79,8 +80,11 @@ def pick_device_type(devicetypes: list[dict]) -> str | None:
     return iphones[0]["identifier"] if iphones else None
 
 
+auto_workers = os.environ.get("HARNESS_AUTO_UI_WORKERS", "") == "1"
+
+
 def compute_ui_workers() -> int | None:
-    if os.environ.get("UI_TEST_WORKERS", "").strip():
+    if os.environ.get("UI_TEST_WORKERS", "").strip() and not auto_workers:
         return None
     if slots <= 1:
         return None
@@ -94,12 +98,19 @@ def compute_ui_workers() -> int | None:
     return max(1, total // slots)
 
 
-# If the caller already pinned SIMULATOR_UDID, preserve it and only cap UI_TEST_WORKERS if needed.
-pinned_udid = os.environ.get("SIMULATOR_UDID", "").strip()
-if pinned_udid:
+def print_ui_workers() -> None:
     w = compute_ui_workers()
     if w is not None:
         print(f"export UI_TEST_WORKERS={shlex.quote(str(w))}")
+        print("export HARNESS_AUTO_UI_WORKERS=1")
+    elif auto_workers:
+        print("unset UI_TEST_WORKERS HARNESS_AUTO_UI_WORKERS")
+
+
+# If the caller already pinned SIMULATOR_UDID, preserve it and only cap UI_TEST_WORKERS if needed.
+pinned_udid = os.environ.get("SIMULATOR_UDID", "").strip()
+if pinned_udid:
+    print_ui_workers()
     sys.exit(0)
 
 try:
@@ -134,7 +145,5 @@ if not udid:
 
 print(f"export SIMULATOR={shlex.quote(sim_name)}")
 print(f"export SIMULATOR_UDID={shlex.quote(udid)}")
-w = compute_ui_workers()
-if w is not None:
-    print(f"export UI_TEST_WORKERS={shlex.quote(str(w))}")
+print_ui_workers()
 PY

@@ -264,7 +264,7 @@ def render_opencode_tester(cfg: dict[str, Any]) -> str:
     ]
     lines = [
         "---",
-        "description: Writes and runs the tests of one test task in an automated run",
+        "description: Writes the tests of one test task in an automated run (the script runs them)",
         "mode: primary",
         "steps: 60",
         "permissions:",
@@ -282,6 +282,22 @@ def render_opencode_tester(cfg: dict[str, Any]) -> str:
         )
     lines.extend(
         [
+            # The last matching rule wins: testers may compile tests, never run them.
+            "  - action: shell",
+            '    resource: "*scripts/test.sh*"',
+            "    effect: deny",
+            "  - action: shell",
+            '    resource: "*scripts/ui-test.sh*"',
+            "    effect: deny",
+            "  - action: shell",
+            '    resource: "*scripts/check.sh*"',
+            "    effect: deny",
+            "  - action: shell",
+            '    resource: "*scripts/test.sh --build-only*"',
+            "    effect: allow",
+            "  - action: shell",
+            '    resource: "*scripts/ui-test.sh --build-only*"',
+            "    effect: allow",
             "  - action: shell",
             '    resource: "git log*"',
             "    effect: deny",
@@ -299,8 +315,9 @@ def render_opencode_tester(cfg: dict[str, Any]) -> str:
             "- For unit test tasks (`Verification: unit`): read public declarations and doc comments only, never function bodies.",
             "- For UI test tasks (`Verification: ui-test`): you may read view/UI files to inspect accessibility/test identifiers and UI control structure (element types, containers, hierarchy) so you can write accurate UI queries directly without exploratory probe tests; still derive all expected behaviors and assertions strictly from the spec (never read business-logic implementation bodies).",
             "- Edit only test paths listed in `Files`.",
-            "- Run `scripts/test.sh` for unit test tasks. For `Verification: ui-test (<Suite>)` or `Verification: ui-test (<SuiteA>, <SuiteB>)` tasks, run `scripts/ui-test.sh --only <Suite>` (or `--only <SuiteA,SuiteB>`) before handover rather than re-running unrelated UI suites (normal review runs `--changed <base>` when supported, and `review --full` runs the full suite); for bare `Verification: ui-test` tasks, run full `scripts/ui-test.sh`. Never alter expected values to match buggy code: mark failing code defects using the stack's known-issue mechanism + the spec rule ID and report them in the handover. For spec bugs, log them in `planning/QUESTIONS.md` (`AGENTS.md`, Specs are truth).",
-            "- Hand over: test environment (OS/runtime/device), test count, passed, failed, and per failure the spec rule/example, expected, and actual values.",
+            "- Never run tests. Before the handover only check that they compile: `scripts/test.sh --build-only` for unit tests, `scripts/ui-test.sh --build-only` for UI tests (or `scripts/test.sh --build-only` when `ui-test.sh` has no such option). The script runs them after the handover and gives you the log if any fail.",
+            "- After a failure: fix a wrong test, but never alter expected values to match buggy code: mark code defects using the stack's known-issue mechanism + the spec rule ID and report them in the handover. For spec bugs, log them in `planning/QUESTIONS.md` (`AGENTS.md`, Specs are truth).",
+            "- Hand over: the tests written and the spec rule each covers, the compile result, and any marked defects. No pass/fail counts.",
             "",
         ]
     )

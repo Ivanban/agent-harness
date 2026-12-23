@@ -13,7 +13,7 @@ Stack-specific additions to `.harness/core/docs/AUTOMATION.md` for `android-kotl
 
 - **Tester defect marking:** Mark failing code defects with `@Ignore("KNOWN: <rule-id> — <short reason>")` (JUnit 4) or `@Disabled("KNOWN: <rule-id> — <short reason>")` (JUnit 5) + the spec rule ID — never alter expected values to match buggy code.
 - **Tester UI test inspection:** For `Verification: ui-test` tasks, read Compose UI files to inspect `Modifier.testTag(...)` constants, semantic properties, and composable hierarchy so UI queries are accurate on the first pass; still derive all expected behaviors and assertions strictly from the spec.
-- **Tester handover:** Include the JDK version, Gradle task, and Robolectric SDK or Android device/emulator reported by `scripts/test.sh` or `scripts/ui-test.sh`.
+- **Tester compile check:** `scripts/ui-test.sh` has no `--build-only`; use `scripts/test.sh --build-only`, which also compiles the Robolectric UI tests.
 - **Executor `To verify`:** Leave `N/A` unless `docs/android-rules.md` configures a project visual/screenshot check; manual visual and device checks live in the plan's QA file.
 
 ## Reviewer

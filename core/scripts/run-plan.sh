@@ -258,22 +258,34 @@ cleanup_on_exit() {
         runs_py update-state "$RUN_ID" --pid 0 >/dev/null 2>&1 || true
     fi
 }
-trap cleanup_on_exit EXIT INT TERM
+trap cleanup_on_exit EXIT
+# A signal must end the run (and only then release its locks): a handler that returns would resume the script.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # Apply stack/project slot resource isolation hook (e.g. dedicated simulator/port/DB per slot).
-if [ -n "$SLOT_ID" ] && [ -n "${HARNESS_SLOT_ENV_SCRIPT:-}" ] && [ -f "$HARNESS_SLOT_ENV_SCRIPT" ]; then
+apply_slot_env() {
+    [ -n "$SLOT_ID" ] && [ -n "${HARNESS_SLOT_ENV_SCRIPT:-}" ] && [ -f "$HARNESS_SLOT_ENV_SCRIPT" ] || return 0
     export HARNESS_PROJECT_NAME="$PROJECT_NAME"
     export HARNESS_RUN_ID="$RUN_ID"
     export HARNESS_SLOT="$SLOT_ID"
     export HARNESS_SLOTS="${HARNESS_SLOTS:-1}"
     slot_env_out=$(sh "$HARNESS_SLOT_ENV_SCRIPT") || {
         echo "error: slot environment hook failed: $HARNESS_SLOT_ENV_SCRIPT" >&2
-        exit 1
+        return 1
     }
-    if [ -n "$slot_env_out" ]; then
-        eval "$slot_env_out"
-    fi
-fi
+    [ -z "$slot_env_out" ] || eval "$slot_env_out"
+}
+apply_slot_env || exit 1
+
+# Re-applies the slot hook with the current number of active runs: others may have started or finished
+# since this process began, and the hook shares host resources between them. Call it before heavy test runs.
+refresh_slot_env() {
+    [ -n "$SLOT_ID" ] && [ -n "$RUN_ID" ] || return 0
+    rse_slots=$(runs_py lookup-run "$RUN_ID" 2>/dev/null | sed -n 's/^export HARNESS_SLOTS=//p')
+    [ -z "$rse_slots" ] || export HARNESS_SLOTS="$rse_slots"
+    apply_slot_env || true
+}
 
 notify() { # title message
     log "NOTIFY [$1] $2"
@@ -1061,6 +1073,7 @@ run_task() {
             continue
         fi
         if is_ui_test_task "$f" && [ -x scripts/ui-test.sh ]; then
+            refresh_slot_env
             ui_suite=$(ui_test_suite "$f")
             if [ -n "$ui_suite" ]; then
                 log "Task $id attempt $attempt: running scripts/ui-test.sh --only $ui_suite"
@@ -1270,6 +1283,7 @@ review() {
     ui_test_note=""
     # Normal reviews run scoped UI tests (--changed <base>) when supported; --full always runs the full regression gate.
     if [ -x scripts/ui-test.sh ]; then
+        refresh_slot_env
         ui_test_log="$RUN_DIR/logs/review-ui-test-$tag.log"
         if [ "$mode" != "--full" ] && grep -q -- '--changed' scripts/ui-test.sh 2>/dev/null; then
             log "Review round $tag: running scoped UI tests (scripts/ui-test.sh --changed $review_base)"

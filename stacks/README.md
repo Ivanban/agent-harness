@@ -76,7 +76,7 @@ stacks/<name>/
 |---|---|---|---|---|
 | `scripts/build.sh` | `xcodebuild` + `swiftlint.sh` | `./gradlew assembleDebug ktlintCheck detekt lintDebug` + `lint-guards.sh` | `tsc --noEmit` + `eslint` + `build` | `go build` / `ruff`+`mypy` / `cargo check` |
 | `scripts/test.sh [--build-only]` | `xcodebuild test` / `build-for-testing` | `./gradlew testDebugUnitTest` / `compileDebugUnitTestKotlin` | `vitest run` / `tsc --noEmit` | `go test ./...` / `pytest` / `go test -c` |
-| `scripts/ui-test.sh` | `xcodebuild test` (XCUIAutomation) | Robolectric Compose UI tests (`--instrumented` for emulator/device) | Playwright / Cypress | N/A |
+| `scripts/ui-test.sh [--build-only]` | `xcodebuild test` (XCUIAutomation) | Robolectric Compose UI tests (`--instrumented` for emulator/device) | Playwright / Cypress | N/A |
 | `defaultDeniedShellCommands` | `xcodebuild *`, `swift test *` | `./gradlew *`, `gradle *`, `adb *` | `npm test *`, `pnpm test *`, `npx vitest *` | `go test *`, `pytest *`, `cargo test *` |
 | Tester defect marker (`automation.md`) | `withKnownIssue` / `XCTExpectFailure` | `@Ignore("KNOWN: R4")` / `@Disabled(...)` | `test.fails(...)` | `t.Skip("KNOWN: R4")` / `@pytest.mark.xfail` |
 | Reviewer visual check (`automation.md`) | Xcode `RenderPreview` | N/A (manual QA / optional screenshot tests) | Playwright / Storybook (or N/A) | N/A |

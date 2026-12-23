@@ -1249,7 +1249,7 @@
         runner: 'EXECUTOR_RUNNER/MODEL (fast/mid-tier) or TESTER_RUNNER/MODEL (mid-tier/strong — avoid flash/small for UI tests); escalates to ESCALATION_RUNNER/MODEL after MAX_ATTEMPTS',
         inputs: ['AGENTS.md + stack/project rules (≤ 4k token budget)', 'Active task file (with quoted spec rules)', 'Optional Skills: listed in task'],
         outputs: ['Production code (Executor) or test files only (Tester)', '## Handover appended to task file', 'Optional QUESTIONS.md entry (blocking or wording)'],
-        notes: 'Tester runs in a separate session from Executor: unit testers read public declarations only (never bodies); UI testers read view structure/identifiers only. Never alter expected values to match buggy code.',
+        notes: 'Tester runs in a separate session from Executor: unit testers read public declarations only (never bodies); UI testers read view structure/identifiers only. Testers only compile their tests: the script runs them. Never alter expected values to match buggy code.',
         files: ['core/scripts/run-plan.sh (execute, run_task, run_agent)', 'core/templates/automation.env', 'core/AGENTS.md']
       },
       'check-commit': {

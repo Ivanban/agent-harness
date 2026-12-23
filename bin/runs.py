@@ -755,10 +755,27 @@ def release_slot(
     save_slots(common_dir, slots_doc)
 
 
+def find_run_slot(slots_doc: dict[str, Any], slug: str) -> tuple[str, dict[str, Any]] | None:
+    for k, e in (slots_doc.get("slots") or {}).items():
+        if e.get("run") == slug:
+            return k, e
+    return None
+
+
 def cmd_merge(args: argparse.Namespace) -> int:
+    """Serializes merges with their own lock. The slot metadata lock is held only while merging and while
+    releasing the slot, never during the post-merge checks, so other runs can start meanwhile."""
     validate_slug(args.slug)
-    slug = args.slug
     main_root, common_dir = get_repo_topology()
+    acquire_lock(common_dir, "merge", os.getpid(), run_id=args.slug)
+    try:
+        return merge_run(args, main_root, common_dir)
+    finally:
+        release_lock(common_dir, "merge", owner_pid=os.getpid())
+
+
+def merge_run(args: argparse.Namespace, main_root: Path, common_dir: Path) -> int:
+    slug = args.slug
     arbiter = load_sibling_module("arbiter", "arbiter.py")
 
     if not acquire_lock(common_dir, "meta", os.getpid(), run_id=slug, timeout=30.0):
@@ -767,15 +784,11 @@ def cmd_merge(args: argparse.Namespace) -> int:
 
     try:
         slots_doc = reconcile_slots(main_root, common_dir, load_slots(common_dir))
-        slot_key: str | None = None
-        entry: dict[str, Any] | None = None
-        for k, e in (slots_doc.get("slots") or {}).items():
-            if e.get("run") == slug:
-                slot_key, entry = k, e
-                break
-        if slot_key is None or entry is None:
+        found = find_run_slot(slots_doc, slug)
+        if found is None:
             print(f"error: no active run named '{slug}'.", file=sys.stderr)
             return 1
+        slot_key, entry = found
 
         wt = Path(entry["path"]).resolve()
         branch = entry.get("branch") or f"auto/{slug}"
@@ -849,35 +862,47 @@ def cmd_merge(args: argparse.Namespace) -> int:
             return 1
 
         print(f"Merged {branch} into {base_branch}.")
+    finally:
+        release_lock(common_dir, "meta", owner_pid=os.getpid())
 
-        # 4. Run post-merge scripted checks on main (no redundant LLM review).
-        if not args.no_checks:
-            check_sh = main_root / "scripts" / "check.sh"
-            if check_sh.is_file() and os.access(check_sh, os.X_OK):
-                print("Running post-merge scripts/check.sh on main...")
-                chk = subprocess.run([str(check_sh)], cwd=main_root)
-                if chk.returncode != 0:
+    # 4. Run post-merge scripted checks on main (no redundant LLM review).
+    if not args.no_checks:
+        check_sh = main_root / "scripts" / "check.sh"
+        if check_sh.is_file() and os.access(check_sh, os.X_OK):
+            print("Running post-merge scripts/check.sh on main...")
+            chk = subprocess.run([str(check_sh)], cwd=main_root)
+            if chk.returncode != 0:
+                print(
+                    "error: post-merge scripts/check.sh failed on main. Fix on main or revert the merge; "
+                    f"slot {slot_key} ({branch}) was left intact.",
+                    file=sys.stderr,
+                )
+                return 1
+        ui_sh = main_root / "scripts" / "ui-test.sh"
+        if ui_sh.is_file() and os.access(ui_sh, os.X_OK):
+            ui_text = ui_sh.read_text(encoding="utf-8", errors="replace")
+            if "--changed" in ui_text:
+                print("Running post-merge scripts/ui-test.sh --changed HEAD~1 on main...")
+                ui_res = subprocess.run([str(ui_sh), "--changed", "HEAD~1"], cwd=main_root)
+                if ui_res.returncode != 0:
                     print(
-                        "error: post-merge scripts/check.sh failed on main. Fix on main or revert the merge; "
+                        "error: post-merge UI tests failed on main. Fix on main or revert the merge; "
                         f"slot {slot_key} ({branch}) was left intact.",
                         file=sys.stderr,
                     )
                     return 1
-            ui_sh = main_root / "scripts" / "ui-test.sh"
-            if ui_sh.is_file() and os.access(ui_sh, os.X_OK):
-                ui_text = ui_sh.read_text(encoding="utf-8", errors="replace")
-                if "--changed" in ui_text:
-                    print("Running post-merge scripts/ui-test.sh --changed HEAD~1 on main...")
-                    ui_res = subprocess.run([str(ui_sh), "--changed", "HEAD~1"], cwd=main_root)
-                    if ui_res.returncode != 0:
-                        print(
-                            "error: post-merge UI tests failed on main. Fix on main or revert the merge; "
-                            f"slot {slot_key} ({branch}) was left intact.",
-                            file=sys.stderr,
-                        )
-                        return 1
 
-        # 5. Archive run.log and release the slot.
+    if not acquire_lock(common_dir, "meta", os.getpid(), run_id=slug, timeout=30.0):
+        print(f"error: merged, but the slot is still held. Release it: scripts/run-plan.sh clean {slug}", file=sys.stderr)
+        return 1
+    try:
+        # 5. Archive run.log and release the slot (re-read: other runs may have changed the slots meanwhile).
+        slots_doc = reconcile_slots(main_root, common_dir, load_slots(common_dir))
+        found = find_run_slot(slots_doc, slug)
+        if found is None:
+            print(f"note: run '{slug}' was already released.")
+            return 0
+        slot_key, _ = found
         arch = archive_and_clear_run_dir(main_root, wt, slug)
         if arch:
             print(f"Archived run.log to {arch.relative_to(main_root)}")

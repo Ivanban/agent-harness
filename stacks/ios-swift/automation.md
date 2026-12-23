@@ -12,7 +12,7 @@ Stack-specific additions to `.harness/core/docs/AUTOMATION.md` for `ios-swift` p
 ## Executor and Tester
 
 - **Tester defect marking:** Mark failing code defects with `withKnownIssue` (unit tests) or `XCTExpectFailure` (UI tests) + the spec rule ID (never alter expected values to match buggy code).
-- **Tester handover:** Include the iOS Simulator name reported by `scripts/test.sh` or `scripts/ui-test.sh`.
+- **Executor previews:** The Reviewer checks previews, not you. In a parallel run (`HARNESS_RUN_ID` is set, or the task ID starts with a run slug) never call `RenderPreview` or open an Xcode workspace: all runs share one Xcode, and only the Reviewer holds its lock. Otherwise render at most twice per task, and never measure pixels: if a size is still in doubt, say so under **Risks**.
 - **Executor `To verify`:** Name only the `#Preview`s that show this task's change and what each must show (following any locale/text-size rules in `docs/ios-rules.md`).
 
 ## Reviewer

@@ -117,9 +117,11 @@ def test_stack_none_isolation() -> None:
         tester_md = (tmp / ".opencode" / "agents" / "tester.md").read_text(encoding="utf-8")
         assert "Verification: unit" in tester_md and "never function bodies" in tester_md, tester_md
         assert "Verification: ui-test" in tester_md and "view/UI files" in tester_md, tester_md
-        assert "Verification: ui-test (<Suite>)" in tester_md and "--only <Suite>" in tester_md, tester_md
-        assert "Verification: ui-test (<SuiteA>, <SuiteB>)" in tester_md and "--only <SuiteA,SuiteB>" in tester_md, tester_md
-        assert "--changed <base>" in tester_md and "review --full" in tester_md, tester_md
+        # Testers only compile their tests: the script runs them.
+        assert "Never run tests." in tester_md and "scripts/ui-test.sh --build-only" in tester_md, tester_md
+        deny = tester_md.index('resource: "*scripts/ui-test.sh*"\n    effect: deny')
+        allow = tester_md.index('resource: "*scripts/ui-test.sh --build-only*"\n    effect: allow')
+        assert deny < allow, tester_md
 
         spec_settings = json.loads((tmp / ".claude" / "spec-editor-settings.json").read_text(encoding="utf-8"))
         denies = spec_settings["permissions"]["deny"]
@@ -1178,6 +1180,13 @@ def test_ios_slot_env_and_review_context() -> None:
         assert "UDID-EXISTING-SLOT-2" in out2, out2
         assert len(created_log.read_text(encoding="utf-8").splitlines()) == 1
 
+        # Re-applying the hook follows the number of active runs, but keeps a developer's own worker count
+        pinned = dict(base_env, HARNESS_SLOT="1", SIMULATOR_UDID="UDID-CREATED-SLOT-1")
+        auto = dict(pinned, UI_TEST_WORKERS="1", HARNESS_AUTO_UI_WORKERS="1")
+        assert "unset UI_TEST_WORKERS" in run(["sh", str(slot_script)], cwd=tmp, env=dict(auto, HARNESS_SLOTS="1")).stdout
+        assert "export UI_TEST_WORKERS=" in run(["sh", str(slot_script)], cwd=tmp, env=dict(auto, HARNESS_SLOTS="3")).stdout
+        assert run(["sh", str(slot_script)], cwd=tmp, env=dict(pinned, UI_TEST_WORKERS="4")).stdout.strip() == ""
+
         # review-context.sh discovers .xcodeproj inside the worktree
         wt = tmp / "sample-wt"
         (wt / "MyApp" / "MyApp.xcodeproj" / "project.xcworkspace").mkdir(parents=True)
@@ -1230,6 +1239,9 @@ def test_parallel_runs_end_to_end() -> None:
         (proj / "scripts" / "build.sh").write_text(
             f"#!/bin/sh\n"
             f"printf '%s|%s\\n' \"${{HARNESS_RUN_ID:-single}}\" \"${{SLOT_RESOURCE:-none}}\" >> '{slot_log}'\n"
+            f"if [ -n \"${{META_PROBE:-}}\" ]; then\n"
+            f"    [ -d \"$(git rev-parse --git-common-dir)/harness-locks/meta.lock\" ] && echo held > \"$META_PROBE\" || echo free > \"$META_PROBE\"\n"
+            f"fi\n"
             f"exit 0\n",
             encoding="utf-8",
         )
@@ -1363,8 +1375,12 @@ def test_parallel_runs_end_to_end() -> None:
         st = run(["scripts/run-plan.sh", "status"], cwd=proj, env=env).stdout
         assert "editor" in st and "runner" in st and "ready-for-signoff" in st, st
 
-        # 3. Clean merge-back of both runs into main with zero conflicts
-        run(["scripts/run-plan.sh", "merge", "editor"], cwd=proj, env=env)
+        # 3. Clean merge-back of both runs into main with zero conflicts. The slot metadata lock is free
+        #    while the post-merge checks run, so other runs can start meanwhile.
+        meta_seen = tmp / "meta-lock-during-checks"
+        hook_env = dict(env, META_PROBE=str(meta_seen))
+        run(["scripts/run-plan.sh", "merge", "editor"], cwd=proj, env=hook_env)
+        assert meta_seen.read_text(encoding="utf-8").strip() == "free", meta_seen.read_text(encoding="utf-8")
         run(["scripts/run-plan.sh", "merge", "runner"], cwd=proj, env=env)
         assert (proj / "planning" / "plans" / "editor.md").is_file()
         assert (proj / "planning" / "plans" / "runner.md").is_file()
@@ -1388,6 +1404,31 @@ def test_parallel_runs_end_to_end() -> None:
         )
         assert res3.returncode == 0, res3.stdout + res3.stderr
         assert not (tmp / "preflight.log").exists(), "Preflight should be skipped when no preview tasks exist!"
+
+        # A signal stops the run instead of resuming it after the cleanup handler
+        run(["scripts/run-plan.sh", "--run", "signal", "plan", "Signal phase"], cwd=proj, env=env)
+        mock_oc.write_text("#!/bin/sh\ntouch \"$SIGNAL_STARTED\"\nsleep 2\n", encoding="utf-8")
+        started = tmp / "signal-started"
+        p_sig = subprocess.Popen(
+            ["scripts/run-plan.sh", "--run", "signal", "--non-interactive", "execute"],
+            cwd=proj,
+            env=dict(env, SIGNAL_STARTED=str(started)),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            start_new_session=True,
+        )
+        for _ in range(100):
+            if started.exists():
+                break
+            time.sleep(0.1)
+        assert started.exists(), "mock agent never started"
+        p_sig.terminate()
+        out_sig, _ = p_sig.communicate(timeout=30)
+        assert p_sig.returncode == 143, f"expected 143, got {p_sig.returncode}:\n{out_sig}"
+        assert "attempt 1:" not in out_sig, f"run resumed after the signal:\n{out_sig}"
+        run(["scripts/run-plan.sh", "clean", "signal", "--force"], cwd=proj, env=env)
 
         # 5. Clean releases the slot cleanly
         run(["scripts/run-plan.sh", "clean", "core", "--force"], cwd=proj, env=env)
