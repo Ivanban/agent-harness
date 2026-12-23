@@ -4,12 +4,22 @@
 # Project manifest: harness.json. Runners, models, and limits: scripts/automation.env.
 #
 # Usage:
+#   scripts/run-plan.sh [--run <slug>] [--non-interactive] [--brief <path>] [--base <ref>] <command>
+#
 #   scripts/run-plan.sh plan "<what to plan>"   Planner writes the tasks, then stops for your OK
 #   scripts/run-plan.sh execute                 Runs every pending task, then the final review
 #   scripts/run-plan.sh review [--redo|--full]  Runs the final review (--redo repeats last; --full reviews from branch base + full UI tests)
 #   scripts/run-plan.sh signoff [--resume]      (alias: approve) Review Sign-off Brief -> [a] approve & finish or [f] submit feedback
-#   scripts/run-plan.sh answer                  Resolves open blocking questions (via Spec Arbiter) and wording notes
-#   scripts/run-plan.sh qa [--resume]           Legacy/optional: process a plan's structured QA file when PLAN.md sets QA:
+#   scripts/run-plan.sh answer [--all]          Resolves open blocking questions (via Spec Arbiter) and wording notes
+#   scripts/run-plan.sh qa [--resume]           Legacy/optional: process a plan's structured QA file when plan file sets QA:
+#
+# Parallel multi-run commands (worktree slot pool):
+#   scripts/run-plan.sh --run <slug> plan "<what to plan>"   Allocates a worktree slot on auto/<slug> and plans
+#   scripts/run-plan.sh --run <slug> [--non-interactive] execute
+#   scripts/run-plan.sh status                               Shows all active parallel runs, slots, tasks, and questions
+#   scripts/run-plan.sh answer --all                         Triages parked questions across all active runs
+#   scripts/run-plan.sh merge <slug> [--no-checks]           Merges auto/<slug> into main, runs checks, and releases the slot
+#   scripts/run-plan.sh clean <slug> [--force]               Releases a slot (archives logs and deletes branch)
 #
 # Follow any agent log live (needs jq): scripts/follow-log.sh planning/run/logs/plan.log
 
@@ -25,17 +35,144 @@ REPO_ROOT="${HARNESS_PROJECT_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null |
 cd "$REPO_ROOT" || exit 1
 export HARNESS_PROJECT_ROOT="$REPO_ROOT"
 
-# Load project automation.env first (exported so harness-config.py can expand custom toolVars),
-# then load merged harness.json + stack.json defaults.
-[ -f scripts/automation.env ] || { echo "error: missing scripts/automation.env" >&2; exit 1; }
-set -a
-. scripts/automation.env
-set +a
+# Parse global options before the subcommand.
+OPT_RUN=""
+OPT_BRIEF=""
+OPT_BASE=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --run)
+            [ "$#" -ge 2 ] || { echo "error: --run requires a slug" >&2; exit 1; }
+            OPT_RUN="$2"; shift 2 ;;
+        --run=*)
+            OPT_RUN="${1#--run=}"; shift ;;
+        --non-interactive)
+            export HARNESS_NON_INTERACTIVE=1; shift ;;
+        --brief)
+            [ "$#" -ge 2 ] || { echo "error: --brief requires a file path" >&2; exit 1; }
+            OPT_BRIEF="$2"; shift 2 ;;
+        --brief=*)
+            OPT_BRIEF="${1#--brief=}"; shift ;;
+        --base)
+            [ "$#" -ge 2 ] || { echo "error: --base requires a git ref" >&2; exit 1; }
+            OPT_BASE="$2"; shift 2 ;;
+        --base=*)
+            OPT_BASE="${1#--base=}"; shift ;;
+        --)
+            shift; break ;;
+        *)
+            break ;;
+    esac
+done
+
+SUBCMD="${1:-}"
+[ -n "$SUBCMD" ] || { sed -n '2,24p' "$0"; exit 1; }
+shift
+
+# Allow convenience `--run <slug>` after `answer` or `clean` (e.g. `answer --run foo`, `clean --run foo`).
+if [ -z "$OPT_RUN" ] && { [ "$SUBCMD" = "answer" ] || [ "$SUBCMD" = "clean" ]; } && [ "${1:-}" = "--run" ] && [ "$#" -ge 2 ]; then
+    OPT_RUN="$2"; shift 2
+elif [ -z "$OPT_RUN" ] && { [ "$SUBCMD" = "answer" ] || [ "$SUBCMD" = "clean" ]; }; then
+    case "${1:-}" in
+        --run=*) OPT_RUN="${1#--run=}"; shift ;;
+    esac
+fi
+
+runs_py() {
+    python3 -I "$HARNESS_DIR/bin/runs.py" "$@"
+}
+
+# Handle repo-wide parallel management commands directly before loading slot state.
+case "$SUBCMD" in
+    status)
+        runs_py status
+        exit $?
+        ;;
+    merge)
+        target_slug="${1:-$OPT_RUN}"
+        [ -n "$target_slug" ] || { echo "Usage: scripts/run-plan.sh merge <slug> [--no-checks] [--allow-unreviewed] [--delete-worktree]" >&2; exit 1; }
+        [ -n "${1:-}" ] && shift
+        runs_py merge "$target_slug" "$@"
+        exit $?
+        ;;
+    clean)
+        target_slug="${1:-$OPT_RUN}"
+        [ -n "$target_slug" ] || { echo "Usage: scripts/run-plan.sh clean <slug> [--delete-worktree] [--force]" >&2; exit 1; }
+        [ -n "${1:-}" ] && shift
+        runs_py clean "$target_slug" "$@"
+        exit $?
+        ;;
+esac
+
+# Load merged harness.json + stack.json defaults (and automation.env when present).
+if [ -f scripts/automation.env ]; then
+    set -a
+    . scripts/automation.env
+    set +a
+fi
 eval "$(python3 -I "$HARNESS_DIR/bin/harness-config.py" shell-env)" || {
     echo "error: failed to load harness.json" >&2
     exit 1
 }
 
+# Handle `answer --all` across every active parallel run (plus main QUESTIONS.md if open).
+if [ "$SUBCMD" = "answer" ] && [ "${1:-}" = "--all" ]; then
+    any_runs=0
+    while IFS="$(printf '\t')" read -r r_slug r_slot r_branch r_wt r_stage; do
+        [ -n "$r_slug" ] || continue
+        any_runs=1
+        printf '\n============================================================\n'
+        printf '  RUN: %s (slot %s, %s)\n' "$r_slug" "$r_slot" "$r_branch"
+        printf '============================================================\n'
+        (
+            export HARNESS_PROJECT_ROOT="$r_wt"
+            export HARNESS_RUN_ID="$r_slug"
+            export HARNESS_SLOT="$r_slot"
+            export HARNESS_BRANCH="$r_branch"
+            export HARNESS_RUN_ENTERED=1
+            cd "$r_wt" && "$r_wt/scripts/run-plan.sh" answer
+        ) || exit $?
+    done <<EOF
+$(runs_py list-runs)
+EOF
+    if [ "$any_runs" = 0 ]; then
+        echo "No active parallel runs."
+    fi
+    exit 0
+fi
+
+# Enter the target run's worktree slot when --run <slug> is given (and not already entered).
+if [ -n "$OPT_RUN" ] && [ "${HARNESS_RUN_ENTERED:-0}" != 1 ]; then
+    if [ "$SUBCMD" = "plan" ]; then
+        wt_env=$(runs_py ensure-run "$OPT_RUN" \
+            --base "$OPT_BASE" \
+            --max-slots "${HARNESS_MAX_SLOTS:-3}" \
+            --worktree-dir "${HARNESS_WORKTREE_DIR:-}") || exit 1
+    else
+        wt_env=$(runs_py lookup-run "$OPT_RUN") || exit 1
+    fi
+    eval "$wt_env"
+    if [ -n "$OPT_BRIEF" ]; then
+        [ -f "$OPT_BRIEF" ] || { echo "error: design brief not found: $OPT_BRIEF" >&2; exit 1; }
+        mkdir -p "$HARNESS_WORKTREE/planning/run"
+        cp "$OPT_BRIEF" "$HARNESS_WORKTREE/planning/run/design-brief.md"
+    fi
+    export HARNESS_PROJECT_ROOT="$HARNESS_WORKTREE"
+    export HARNESS_RUN_ENTERED=1
+    cd "$HARNESS_WORKTREE" || exit 1
+    exec "$HARNESS_WORKTREE/scripts/run-plan.sh" "$SUBCMD" "$@"
+fi
+
+# Auto-detect if the developer invoked scripts/run-plan.sh directly from inside a slot worktree.
+if [ -z "${HARNESS_RUN_ID:-}" ]; then
+    det_env=$(runs_py detect-current --cwd "$REPO_ROOT" 2>/dev/null || true)
+    [ -n "$det_env" ] && eval "$det_env"
+fi
+
+[ -f scripts/automation.env ] || { echo "error: missing scripts/automation.env" >&2; exit 1; }
+
+RUN_ID="${HARNESS_RUN_ID:-}"
+SLOT_ID="${HARNESS_SLOT:-}"
 PROJECT_NAME="${HARNESS_PROJECT_NAME:-$(basename "$REPO_ROOT")}"
 QA_TARGET="${HARNESS_QA_TARGET:-your QA environment}"
 AUTOMATION_DOC="${HARNESS_REL_DIR}/core/docs/AUTOMATION.md"
@@ -52,8 +189,19 @@ ARBITER_DIR="$RUN_DIR/arbiter"
 DESIGN_BRIEF="$RUN_DIR/design-brief.md"
 PENDING=planning/tasks/pending
 DONE=planning/tasks/done
-QUESTIONS=planning/QUESTIONS.md
-FEEDBACK_FILE=planning/FEEDBACK.md
+if [ -n "$RUN_ID" ]; then
+    PLAN_FILE="planning/plans/${RUN_ID}.md"
+    QUESTIONS="planning/questions/${RUN_ID}.md"
+    FEEDBACK_FILE="planning/feedback/${RUN_ID}.md"
+    DISPLAY_PROJECT="${PROJECT_NAME}/${RUN_ID}"
+    RUN_CMD_PREFIX="scripts/run-plan.sh --run ${RUN_ID}"
+else
+    PLAN_FILE="planning/PLAN.md"
+    QUESTIONS="planning/QUESTIONS.md"
+    FEEDBACK_FILE="planning/FEEDBACK.md"
+    DISPLAY_PROJECT="$PROJECT_NAME"
+    RUN_CMD_PREFIX="scripts/run-plan.sh"
+fi
 STATUS="$RUN_DIR/status.tsv"
 CLAUDE_AUTO_SETTINGS="$REPO_ROOT/.claude/automation-settings.json"
 CLAUDE_SPEC_SETTINGS="$REPO_ROOT/.claude/spec-editor-settings.json"
@@ -70,32 +218,96 @@ ESCALATION_RUNNER="${ESCALATION_RUNNER:-$EXECUTOR_RUNNER}"
 PLAN_RETRIES=0
 QA_AUTO_RESUMED=0
 SIGNOFF_AUTO_RESUMED=0
+HELD_STAGE_LOCK=""
 mkdir -p "$RUN_DIR/logs" "$ARBITER_DIR"
 touch "$STATUS"
 
-log() { echo "[$(date '+%H:%M:%S')] $*" | tee -a "$RUN_DIR/run.log"; }
+log() {
+    if [ -n "$RUN_ID" ]; then
+        echo "[$(date '+%H:%M:%S')] [$RUN_ID] $*" | tee -a "$RUN_DIR/run.log"
+    else
+        echo "[$(date '+%H:%M:%S')] $*" | tee -a "$RUN_DIR/run.log"
+    fi
+}
+
+update_run_state() { # stage [task] [attempt]
+    [ -n "$RUN_ID" ] || return 0
+    urs_stage="$1"; urs_task="${2:-}"; urs_att="${3:-}"
+    set -- update-state "$RUN_ID" --stage "$urs_stage" --pid "$$"
+    [ -n "$urs_task" ] && set -- "$@" --task "$urs_task"
+    [ -n "$urs_att" ] && set -- "$@" --attempt "$urs_att"
+    runs_py "$@" >/dev/null 2>&1 || true
+}
+
+acquire_stage_lock() { # stage
+    runs_py lock-acquire "$1" --pid "$$" --run "${RUN_ID:-single}" \
+        || die "Could not acquire '$1' stage lock."
+    HELD_STAGE_LOCK="$1"
+}
+
+release_stage_lock() {
+    if [ -n "$HELD_STAGE_LOCK" ]; then
+        runs_py lock-release "$HELD_STAGE_LOCK" --pid "$$" >/dev/null 2>&1 || true
+        HELD_STAGE_LOCK=""
+    fi
+}
+
+cleanup_on_exit() {
+    release_stage_lock
+    if [ -n "$RUN_ID" ]; then
+        runs_py update-state "$RUN_ID" --pid 0 >/dev/null 2>&1 || true
+    fi
+}
+trap cleanup_on_exit EXIT INT TERM
+
+# Apply stack/project slot resource isolation hook (e.g. dedicated simulator/port/DB per slot).
+if [ -n "$SLOT_ID" ] && [ -n "${HARNESS_SLOT_ENV_SCRIPT:-}" ] && [ -f "$HARNESS_SLOT_ENV_SCRIPT" ]; then
+    export HARNESS_PROJECT_NAME="$PROJECT_NAME"
+    export HARNESS_RUN_ID="$RUN_ID"
+    export HARNESS_SLOT="$SLOT_ID"
+    export HARNESS_SLOTS="${HARNESS_SLOTS:-1}"
+    slot_env_out=$(sh "$HARNESS_SLOT_ENV_SCRIPT") || {
+        echo "error: slot environment hook failed: $HARNESS_SLOT_ENV_SCRIPT" >&2
+        exit 1
+    }
+    if [ -n "$slot_env_out" ]; then
+        eval "$slot_env_out"
+    fi
+fi
 
 notify() { # title message
     log "NOTIFY [$1] $2"
     printf '\n=== %s ===\n%s\n\n' "$1" "$2"
     if command -v osascript >/dev/null 2>&1; then
-        p=$(printf '%s' "$PROJECT_NAME" | sed 's/\\/\\\\/g; s/"/\\"/g')
+        p=$(printf '%s' "$DISPLAY_PROJECT" | sed 's/\\/\\\\/g; s/"/\\"/g')
         t=$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')
         m=$(printf '%s' "$2" | sed 's/\\/\\\\/g; s/"/\\"/g')
         osascript -e "display notification \"$m\" with title \"$p: $t\" sound name \"Glass\"" >/dev/null 2>&1 || true
     elif command -v notify-send >/dev/null 2>&1; then
-        notify-send "$PROJECT_NAME: $1" "$2" >/dev/null 2>&1 || true
+        notify-send "$DISPLAY_PROJECT: $1" "$2" >/dev/null 2>&1 || true
     fi
     if [ -n "${NTFY_TOPIC:-}" ]; then
-        curl -s -H "Title: $PROJECT_NAME: $1" -d "$2" "https://ntfy.sh/$NTFY_TOPIC" >/dev/null 2>&1 || true
+        curl -s -H "Title: $DISPLAY_PROJECT: $1" -d "$2" "https://ntfy.sh/$NTFY_TOPIC" >/dev/null 2>&1 || true
     fi
 }
 
 die() { notify "Stopped" "$1"; exit 1; }
 
-# Checksum of blocking content in planning/QUESTIONS.md: ignores fenced examples and
+# Ensures the run-scoped questions file exists before agents or checks read it.
+ensure_questions_file() {
+    [ -f "$QUESTIONS" ] && return 0
+    mkdir -p "$(dirname "$QUESTIONS")"
+    if [ -f "$HARNESS_DIR/core/templates/QUESTIONS.md" ]; then
+        cp "$HARNESS_DIR/core/templates/QUESTIONS.md" "$QUESTIONS"
+    else
+        printf '# Open questions\n' > "$QUESTIONS"
+    fi
+}
+
+# Checksum of blocking content in $QUESTIONS: ignores fenced examples and
 # sections marked "Severity: wording". Any unlabelled addition still triggers a stop (fail-safe).
 questions_sum() {
+    [ -f "$QUESTIONS" ] || { printf '' | cksum; return; }
     awk '
         function flush() {
             if (buf != "" && !is_wording) printf "%s", buf
@@ -116,8 +328,9 @@ questions_sum() {
     ' "$QUESTIONS" | cksum
 }
 
-# Count of non-blocking "Severity: wording" sections in planning/QUESTIONS.md.
+# Count of non-blocking "Severity: wording" sections in $QUESTIONS.
 wording_questions_count() {
+    [ -f "$QUESTIONS" ] || { echo 0; return; }
     awk '
         /^```/ { in_fence = !in_fence; next }
         in_fence { next }
@@ -129,20 +342,66 @@ wording_questions_count() {
 
 wording_note() {
     wc=$(wording_questions_count)
-    [ "$wc" -gt 0 ] && printf ' (Also: %s wording-only spec note(s) in %s — run scripts/run-plan.sh answer to apply.)' "$wc" "$QUESTIONS"
+    [ "$wc" -gt 0 ] && printf ' (Also: %s wording-only spec note(s) in %s — run %s answer to apply.)' "$wc" "$QUESTIONS" "$RUN_CMD_PREFIX"
 }
 
 # status.tsv lines: id, status, attempt. The last line for an id wins.
 get_status() { awk -F'\t' -v t="$1" '$1==t{s=$2} END{print s}' "$STATUS"; }
 set_status() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$STATUS"; }
 list_status() { awk -F'\t' -v w="$1" '{s[$1]=$2} END{for (k in s) if (s[k]==w) printf "%s ", k}' "$STATUS"; }
-task_id() { basename "$1" | cut -c1-3; }
-task_title() { sed -n '1s/^# [0-9]* — //p' "$1"; }
+
+# Extracts task ID from either legacy 3-digit filenames (001-foo.md -> 001) or scoped filenames (editor-01-foo.md -> editor-01).
+task_id() {
+    b=$(basename "$1")
+    if [ -n "$RUN_ID" ]; then
+        case "$b" in
+            "${RUN_ID}"-[0-9]*)
+                rest="${b#"${RUN_ID}"-}"
+                num="${rest%%[!0-9]*}"
+                printf '%s-%s\n' "$RUN_ID" "$num"
+                return ;;
+        esac
+    fi
+    case "$b" in
+        [0-9]*)
+            printf '%s\n' "${b%%[!0-9]*}" ;;
+        *)
+            printf '%s\n' "$b" | awk -F'-' '{
+                out = ""
+                for (i = 1; i <= NF; i++) {
+                    seg = $i
+                    sub(/\.md$/, "", seg)
+                    out = (out == "" ? seg : out "-" seg)
+                    if (seg ~ /^[0-9]+$/) { print out; exit }
+                }
+                print out
+            }' ;;
+    esac
+}
+
+task_title() { sed -nE '1s/^# [A-Za-z0-9_-]+[[:space:]]+[—-][[:space:]]+//p' "$1"; }
 is_done() { ls "$DONE/$1"-*.md >/dev/null 2>&1; }
-task_deps() { sed -n 's/^Depends on:[[:space:]]*//p' "$1" | head -1 | grep -oE '[0-9]{3}'; }
+task_deps() {
+    sed -n 's/^Depends on:[[:space:]]*//p' "$1" | head -1 | tr ',' ' ' | awk '{
+        for (i = 1; i <= NF; i++) {
+            tok = $i
+            gsub(/[`()]/, "", tok)
+            if (tok ~ /^[0-9]{2,}$/ || tok ~ /^[a-z0-9][a-z0-9-]*-[0-9]+$/) print tok
+        }
+    }'
+}
+
+list_pending_tasks() {
+    if [ -n "$RUN_ID" ]; then
+        ls "$PENDING/${RUN_ID}"-*.md 2>/dev/null | sort
+    else
+        ls "$PENDING"/*.md 2>/dev/null | sort
+    fi
+}
 
 next_task() {
-    for f in $(ls "$PENDING"/*.md 2>/dev/null | sort); do
+    for f in $(list_pending_tasks); do
+        [ -f "$f" ] || continue
         id=$(task_id "$f")
         case "$(get_status "$id")" in blocked|failed) continue ;; esac
         ready=1
@@ -156,7 +415,11 @@ ensure_branch() {
     branch=$(git rev-parse --abbrev-ref HEAD)
     case "$branch" in
         auto/*) ;;
-        *)  branch="auto/$(date '+%Y%m%d-%H%M')"
+        *)  if [ -n "$RUN_ID" ]; then
+                branch="auto/${RUN_ID}"
+            else
+                branch="auto/$(date '+%Y%m%d-%H%M')"
+            fi
             git checkout -q -b "$branch" || die "Could not create branch $branch."
             echo 0 > "$RUN_DIR/review-round"; echo 0 > "$RUN_DIR/qa-round" ;;
     esac
@@ -304,8 +567,8 @@ run_interactive_agent() {
 }
 
 park() { # id status reason. Keeps the questions, stashes the rest of the work for inspection.
-    if ! git diff --quiet -- "$QUESTIONS"; then
-        git commit -q -m "Add questions from task $1" -- "$QUESTIONS"
+    if [ -f "$QUESTIONS" ] && [ -n "$(git status --porcelain -- "$QUESTIONS")" ]; then
+        git add -- "$QUESTIONS" && git commit -q -m "Add questions from task $1" -- "$QUESTIONS"
     fi
     if [ -n "$(git status --porcelain)" ]; then
         git stash push -u -q -m "auto: task $1 $2" || true
@@ -315,6 +578,7 @@ park() { # id status reason. Keeps the questions, stashes the rest of the work f
 }
 
 commit_task() { # file id title
+    mkdir -p "$DONE"
     git mv "$1" "$DONE/" && git add -A &&
         git commit -q -m "Add implementation for task $2. $3 (automated run)" ||
         die "Commit failed for task $2."
@@ -346,15 +610,23 @@ verify_changed_paths() {
     changed_paths | python3 -I "$HARNESS_DIR/bin/harness-config.py" verify-paths "$role" "$task_file"
 }
 
-has_tty() { ( : < /dev/tty ) 2>/dev/null; }
+has_tty() {
+    [ "${HARNESS_NON_INTERACTIVE:-0}" = 1 ] && return 1
+    ( : < /dev/tty ) 2>/dev/null
+}
 
 # Always interactive: notifies and waits in the terminal for the developer.
 # Sets CHOICE to retry, skip or quit.
 wait_developer() { # title message
     notify "$1" "$2"
     if ! has_tty; then
-        log "No interactive terminal (/dev/tty); stopping"
-        CHOICE=quit
+        if [ "${HARNESS_NON_INTERACTIVE:-0}" = 1 ]; then
+            log "Non-interactive mode; parking task and continuing independent tasks"
+            CHOICE=skip
+        else
+            log "No interactive terminal (/dev/tty); stopping"
+            CHOICE=quit
+        fi
         return
     fi
     while :; do
@@ -375,12 +647,12 @@ on_failure() { # id reason log
     case "$CHOICE" in
         retry) return 0 ;;
         skip)  return 1 ;;
-        quit)  park "$1" failed "$2"; die "Stopped at task $1 ($2). Fix the cause, then run: scripts/run-plan.sh execute" ;;
+        quit)  park "$1" failed "$2"; update_run_state failed "$1" "$attempt"; die "Stopped at task $1 ($2). Fix the cause, then run: $RUN_CMD_PREFIX execute" ;;
     esac
 }
 
-# The plan's QA file: the line "QA: planning/qa/<task>-<topic>.md" in planning/PLAN.md.
-qa_file() { sed -n 's/^QA:[[:space:]]*//p' planning/PLAN.md 2>/dev/null | head -1 | tr -d '[:space:]`'; }
+# The plan's QA file: the line "QA: planning/qa/<task>-<topic>.md" in $PLAN_FILE.
+qa_file() { sed -n 's/^QA:[[:space:]]*//p' "$PLAN_FILE" 2>/dev/null | head -1 | tr -d '[:space:]`'; }
 qa_round() { cat "$RUN_DIR/qa-round" 2>/dev/null || echo 0; }
 is_spike_task() { grep -qE '^Verification:[[:space:]]*spike([[:space:]]|$|\()' "$1"; }
 spike_qa_file() {
@@ -388,7 +660,29 @@ spike_qa_file() {
     [ -n "$sq" ] && echo "$sq" || qa_file
 }
 deferred_tester_id() {
-    sed -n 's/^Verification:[[:space:]]*unit[[:space:]]*(tests:[[:space:]]*\([0-9][0-9]*\)).*/\1/p' "$1" | head -1
+    sed -n 's/^Verification:[[:space:]]*unit[[:space:]]*(tests:[[:space:]]*\([A-Za-z0-9_-][A-Za-z0-9_-]*\)).*/\1/p' "$1" | head -1
+}
+
+# Returns 0 if any task in review_base..HEAD (or pending for this run) matches one of the verification kinds.
+# Space-separated kinds list supports "*" to match unconditionally.
+range_has_verification() { # review_base kinds_list
+    rhv_base="$1"; rhv_kinds="$2"
+    [ -n "$rhv_kinds" ] || return 1
+    for k in $rhv_kinds; do
+        [ "$k" = "*" ] && return 0
+    done
+    rhv_pat=$(printf '%s' "$rhv_kinds" | tr ' ' '|' | sed 's/||*/|/g; s/^|//; s/|$//')
+    rhv_files=""
+    if [ -n "$rhv_base" ]; then
+        rhv_files=$(git diff --name-only "$rhv_base"..HEAD -- "$DONE" "$PENDING" 2>/dev/null || true)
+    fi
+    for tf in $rhv_files $(list_pending_tasks); do
+        [ -f "$tf" ] || continue
+        if grep -qE "^Verification:[[:space:]]*(${rhv_pat})([[:space:]]|$|\()" "$tf"; then
+            return 0
+        fi
+    done
+    return 1
 }
 is_ui_test_task() { grep -qE '^Verification:[[:space:]]*ui-test([[:space:]]|$|\()' "$1"; }
 ui_test_suite() {
@@ -528,7 +822,7 @@ resolve_question_interactive() { # tag q_id q_heading arbiter_md
     rq_tag="$1"; rq_qid="$2"; rq_heading="$3"; rq_md="$4"
     notify "Question $rq_qid" "Needs design decision: $rq_heading"
     if ! has_tty; then
-        log "No interactive terminal (/dev/tty); parking question $rq_qid for: scripts/run-plan.sh answer"
+        log "No interactive terminal (/dev/tty); parking question $rq_qid for: $RUN_CMD_PREFIX answer"
         RESOLVE_OUTCOME=skip
         return
     fi
@@ -671,6 +965,8 @@ run_task() {
     feedback=""
     attempt=0
     arbiter_resolutions=0
+    q_scope_note=""
+    [ -n "$RUN_ID" ] && q_scope_note=" Log any open questions in $QUESTIONS (instead of planning/QUESTIONS.md)."
     log "Task $id ($agent, $runner/$model): $title"
     while :; do
         if [ "$attempt" -ge $((MAX_ATTEMPTS + 1)) ]; then
@@ -690,12 +986,17 @@ run_task() {
             model=$ESCALATION_MODEL
         fi
         set_status "$id" running "$attempt"
+        update_run_state executing "$id" "$attempt"
 
         before_q="$ARBITER_DIR/$id-attempt-$attempt-before.txt"
-        arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
+        if [ -f "$QUESTIONS" ]; then
+            arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
+        else
+            : > "$before_q"
+        fi
         agent_log="$RUN_DIR/logs/$id-$agent-$attempt.log"
         if ! run_agent "$agent" "$runner" "$model" "$agent_log" \
-            "Run task $f in automated mode ($AUTOMATION_DOC, Executor and Tester$STACK_AUTO_NOTE).$feedback"; then
+            "Run task $f in automated mode ($AUTOMATION_DOC, Executor and Tester$STACK_AUTO_NOTE).${q_scope_note}$feedback"; then
             log "Task $id attempt $attempt: $runner exited with an error"
             if on_failure "$id" "$runner exited with an error (usage limit or crash)" "$agent_log"; then
                 attempt=$((attempt - 1)); continue
@@ -723,7 +1024,8 @@ run_task() {
                     park "$id" blocked "question added to $QUESTIONS"; return ;;
                 quit)
                     park "$id" blocked "question added to $QUESTIONS"
-                    die "Stopped at task $id (question in $QUESTIONS). Run: scripts/run-plan.sh answer, then scripts/run-plan.sh execute" ;;
+                    update_run_state blocked "$id" "$attempt"
+                    die "Stopped at task $id (question in $QUESTIONS). Run: $RUN_CMD_PREFIX answer, then $RUN_CMD_PREFIX execute" ;;
             esac
         fi
         w_now=$(wording_questions_count)
@@ -782,16 +1084,29 @@ run_task() {
 }
 
 plan() {
-    [ -n "${1:-}" ] || { echo "Usage: scripts/run-plan.sh plan \"<what to plan>\""; exit 1; }
+    [ -n "${1:-}" ] || { echo "Usage: $RUN_CMD_PREFIX plan \"<what to plan>\""; exit 1; }
     ensure_branch
+    update_run_state planning "" 0
+    if [ -n "$RUN_ID" ]; then
+        mkdir -p planning/plans planning/questions planning/feedback
+        ensure_questions_file
+    fi
     q=$(questions_sum)
     before_q="$ARBITER_DIR/plan-r$PLAN_RETRIES-before.txt"
-    arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
+    if [ -f "$QUESTIONS" ]; then
+        arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
+    else
+        : > "$before_q"
+    fi
     brief_note=""
     [ -f "$DESIGN_BRIEF" ] && brief_note=" Read phase design brief: $DESIGN_BRIEF."
+    run_scope_note=""
+    if [ -n "$RUN_ID" ]; then
+        run_scope_note=" Parallel run scope: $RUN_ID. Write the plan to $PLAN_FILE (do not edit planning/PLAN.md). Name task files ${RUN_ID}-01-<slug>.md, ${RUN_ID}-02-<slug>.md, ... (next free ${RUN_ID}-NN in $PENDING/ and $DONE/) with headings '# ${RUN_ID}-NN — <Title>' and scoped Depends on IDs. Log any open questions in $QUESTIONS (do not edit planning/QUESTIONS.md)."
+    fi
     log "Planning ($PLANNER_RUNNER/$PLANNER_MODEL): $1"
     run_agent planner "$PLANNER_RUNNER" "$PLANNER_MODEL" "$RUN_DIR/logs/plan.log" \
-        "Act as the Planner (AGENTS.md, $AUTOMATION_DOC section Planner$STACK_AUTO_NOTE).${brief_note} Plan: $1" \
+        "Act as the Planner (AGENTS.md, $AUTOMATION_DOC section Planner$STACK_AUTO_NOTE).${brief_note}${run_scope_note} Plan: $1" \
         "$PLANNER_TOOLS" "$CLAUDE_AUTO_SETTINGS" \
         || die "Planner failed ($PLANNER_RUNNER error or usage limit). See $RUN_DIR/logs/plan.log"
     verify_changed_paths planner_reviewer || die "Planner modified files outside planning/. Inspect git status."
@@ -806,16 +1121,18 @@ plan() {
                     plan "$1"
                     return
                 fi
-                notify "Plan questions resolved" "Specs updated. Review planning/PLAN.md or re-run: scripts/run-plan.sh plan \"$1\""
+                update_run_state planned "" 0
+                notify "Plan questions resolved" "Specs updated. Review $PLAN_FILE or re-run: $RUN_CMD_PREFIX plan \"$1\""
                 return ;;
             *)
-                notify "Plan has questions" "Run: scripts/run-plan.sh answer, then re-run: scripts/run-plan.sh plan \"$1\""
+                update_run_state blocked "" 0
+                notify "Plan has questions" "Run: $RUN_CMD_PREFIX answer, then re-run: $RUN_CMD_PREFIX plan \"$1\""
                 return ;;
         esac
     fi
     missing_spike_qa=""
     bad_deferred=""
-    for sf in "$PENDING"/*.md; do
+    for sf in $(list_pending_tasks); do
         [ -f "$sf" ] || continue
         if is_spike_task "$sf"; then
             sq=$(spike_qa_file "$sf")
@@ -831,17 +1148,19 @@ plan() {
             fi
         fi
     done
+    update_run_state planned "" 0
     if [ -n "$missing_spike_qa" ]; then
-        notify "Plan incomplete" "Spike task(s) $(printf '%s' "$missing_spike_qa" | sed 's/ *$//') have no existing spike verification file. Add it ($QA_FORMAT_DOC), then run: scripts/run-plan.sh execute"
+        notify "Plan incomplete" "Spike task(s) $(printf '%s' "$missing_spike_qa" | sed 's/ *$//') have no existing spike verification file. Add it ($QA_FORMAT_DOC), then run: $RUN_CMD_PREFIX execute"
     elif [ -n "$bad_deferred" ]; then
-        notify "Plan incomplete" "Deferred-test task(s) $(printf '%s' "$bad_deferred" | sed 's/ *$//') do not point to a pending Tester task. Fix the plan, then run: scripts/run-plan.sh execute"
+        notify "Plan incomplete" "Deferred-test task(s) $(printf '%s' "$bad_deferred" | sed 's/ *$//') do not point to a pending Tester task. Fix the plan, then run: $RUN_CMD_PREFIX execute"
     else
-        notify "Plan ready" "Review planning/PLAN.md and $PENDING/ for approval, then run: scripts/run-plan.sh execute$(wording_note)"
+        notify "Plan ready" "Review $PLAN_FILE and $PENDING/ for approval, then run: $RUN_CMD_PREFIX execute$(wording_note)"
     fi
 }
 
 execute() {
     ensure_branch
+    update_run_state executing "" 0
     : > "$STATUS"   # a new execute retries tasks that were blocked or failed
     while :; do
         f=$(next_task)
@@ -856,15 +1175,16 @@ execute() {
         run_task "$f"
         if [ "$spike" = 1 ] && is_done "$id"; then
             log "Spike gate: task $id done; stopping execute before dependent tasks"
+            update_run_state spike-gate "$id" 0
             if [ -n "$spike_qa" ]; then
-                notify "Spike ready" "Task $id committed. Test on $QA_TARGET using $spike_qa, then run: scripts/run-plan.sh execute"
+                notify "Spike ready" "Task $id committed. Test on $QA_TARGET using $spike_qa, then run: $RUN_CMD_PREFIX execute"
             else
-                notify "Spike ready" "Task $id committed. Test the spike on $QA_TARGET, then run: scripts/run-plan.sh execute"
+                notify "Spike ready" "Task $id committed. Test the spike on $QA_TARGET, then run: $RUN_CMD_PREFIX execute"
             fi
             return
         fi
     done
-    left=$(ls "$PENDING"/*.md 2>/dev/null | wc -l | tr -d ' ')
+    left=$(list_pending_tasks | wc -l | tr -d ' ')
     if [ "$left" = 0 ]; then
         review
     else
@@ -873,8 +1193,13 @@ execute() {
         summary="$left pending task(s) left."
         [ -n "$blocked_ids" ] && summary="$summary Blocked: $blocked_ids."
         [ -n "$failed_ids" ] && summary="$summary Failed: $failed_ids."
-        next_hint="run: scripts/run-plan.sh execute"
-        [ -n "$blocked_ids" ] && next_hint="run: scripts/run-plan.sh answer, then scripts/run-plan.sh execute"
+        next_hint="run: $RUN_CMD_PREFIX execute"
+        if [ -n "$blocked_ids" ]; then
+            next_hint="run: $RUN_CMD_PREFIX answer, then $RUN_CMD_PREFIX execute"
+            update_run_state blocked "" 0
+        else
+            update_run_state failed "" 0
+        fi
         notify "Tasks skipped" "$summary Check $QUESTIONS and $RUN_DIR/run.log, then $next_hint"
     fi
 }
@@ -883,12 +1208,10 @@ review() {
     mode="${1:-}"
     case "$mode" in
         ""|--redo|--full) ;;
-        *) echo "Usage: scripts/run-plan.sh review [--redo|--full]"; exit 1 ;;
+        *) echo "Usage: $RUN_CMD_PREFIX review [--redo|--full]"; exit 1 ;;
     esac
-    if [ -n "${HARNESS_REVIEW_PREFLIGHT:-}" ]; then
-        sh -c "$HARNESS_REVIEW_PREFLIGHT" || die "Review preflight failed. Fix the requirement above, then run: scripts/run-plan.sh review"
-    fi
     ensure_branch
+    update_run_state reviewing "" 0
     cur_round=$(cat "$RUN_DIR/review-round" 2>/dev/null || echo 0)
     qround=$(qa_round)
     prev_base=""; [ -f "$BASE_FILE.review" ] && prev_base=$(cat "$BASE_FILE.review")
@@ -913,11 +1236,12 @@ review() {
     else
         tag=$round; [ "$qround" -gt 0 ] && tag="qa$qround-$round"
     fi
-    out="planning/reviews/$(date '+%Y-%m-%d')-auto-review-$tag.md"
-    log "Review round $tag${mode:+ ($mode)}"
-    # The checks are scripted: run them here, not in the reviewer.
-    check_log="$RUN_DIR/logs/review-check-$tag.log"
-    scripts/check.sh > "$check_log" 2>&1 || die "scripts/check.sh failed before review $tag. See $check_log"
+    if [ -n "$RUN_ID" ]; then
+        out="planning/reviews/$(date '+%Y-%m-%d')-${RUN_ID}-review-$tag.md"
+    else
+        out="planning/reviews/$(date '+%Y-%m-%d')-auto-review-$tag.md"
+    fi
+    mkdir -p "$(dirname "$out")"
     # Round 1 reviews the whole run; later rounds, and every review after a QA round, review only the fix tasks.
     review_base=$(cat "$BASE_FILE")
     scope="Base commit: $review_base."
@@ -925,6 +1249,24 @@ review() {
         review_base="$prev_base"
         scope="Fix round ($AUTOMATION_DOC, Reviewer, Fix rounds). Base commit: $prev_base. Previous review: $prev_file."
     fi
+    # Conditional review preflight: always run if HARNESS_REVIEW_PREFLIGHT_VERIFICATIONS is empty,
+    # otherwise only when tasks in this review range match one of those verification kinds.
+    if [ -n "${HARNESS_REVIEW_PREFLIGHT:-}" ]; then
+        run_preflight=1
+        if [ -n "${HARNESS_REVIEW_PREFLIGHT_VERIFICATIONS:-}" ]; then
+            if ! range_has_verification "$review_base" "$HARNESS_REVIEW_PREFLIGHT_VERIFICATIONS"; then
+                run_preflight=0
+                log "Review round $tag: skipping review preflight (no tasks matching: $HARNESS_REVIEW_PREFLIGHT_VERIFICATIONS)"
+            fi
+        fi
+        if [ "$run_preflight" = 1 ]; then
+            sh -c "$HARNESS_REVIEW_PREFLIGHT" || die "Review preflight failed. Fix the requirement above, then run: $RUN_CMD_PREFIX review"
+        fi
+    fi
+    log "Review round $tag${mode:+ ($mode)}"
+    # The checks are scripted: run them here, not in the reviewer.
+    check_log="$RUN_DIR/logs/review-check-$tag.log"
+    scripts/check.sh > "$check_log" 2>&1 || die "scripts/check.sh failed before review $tag. See $check_log"
     ui_test_note=""
     # Normal reviews run scoped UI tests (--changed <base>) when supported; --full always runs the full regression gate.
     if [ -x scripts/ui-test.sh ]; then
@@ -934,7 +1276,7 @@ review() {
             if scripts/ui-test.sh --changed "$review_base" > "$ui_test_log" 2>&1; then
                 if ui_tests_skipped "$ui_test_log"; then
                     log "Review round $tag: scoped UI tests skipped (no UI suites affected since $review_base)"
-                    ui_test_note=" UI tests log: $ui_test_log (skipped — scoped --changed $review_base found no affected UI suites; run scripts/run-plan.sh review --full for the full regression gate)."
+                    ui_test_note=" UI tests log: $ui_test_log (skipped — scoped --changed $review_base found no affected UI suites; run $RUN_CMD_PREFIX review --full for the full regression gate)."
                 else
                     log "Review round $tag: scoped UI tests passed"
                     ui_test_note=" UI tests log: $ui_test_log (passed, scoped --changed $review_base)."
@@ -957,15 +1299,37 @@ review() {
     last=""; [ "$round" -gt "$MAX_REVIEW_ROUNDS" ] && last=" This is the last review round."
     q=$(questions_sum)
     before_q="$ARBITER_DIR/review-$tag-before.txt"
-    arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
+    if [ -f "$QUESTIONS" ]; then
+        arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
+    else
+        : > "$before_q"
+    fi
     qf=$(qa_file)
     qa_note=""
     [ -n "$qf" ] && qa_note=" QA file: $qf."
+    run_review_note=""
+    if [ -n "$RUN_ID" ]; then
+        run_review_note=" Plan file: $PLAN_FILE. Questions file: $QUESTIONS. Name any fix tasks ${RUN_ID}-NN-<slug>.md."
+    fi
+    review_ctx_note=""
+    if [ -n "${HARNESS_REVIEW_CONTEXT_SCRIPT:-}" ] && [ -f "$HARNESS_REVIEW_CONTEXT_SCRIPT" ]; then
+        rc_out=$(sh "$HARNESS_REVIEW_CONTEXT_SCRIPT" 2>/dev/null || true)
+        [ -n "$rc_out" ] && review_ctx_note=" $rc_out"
+    fi
+    # Serialize the Reviewer step when configured for verification types present in this range.
+    need_review_lock=0
+    if [ -n "${HARNESS_REVIEW_LOCK_VERIFICATIONS:-}" ] && range_has_verification "$review_base" "$HARNESS_REVIEW_LOCK_VERIFICATIONS"; then
+        need_review_lock=1
+        log "Review round $tag: acquiring exclusive review lock"
+        acquire_stage_lock review
+    fi
     log "Review round $tag ($REVIEWER_RUNNER/$REVIEWER_MODEL)"
     run_agent reviewer "$REVIEWER_RUNNER" "$REVIEWER_MODEL" "$RUN_DIR/logs/review-$tag.log" \
-        "Act as the Reviewer ($AUTOMATION_DOC, Reviewer$STACK_AUTO_NOTE). $scope Review tag: $tag. Checks log: $check_log (passed).${ui_test_note}${qa_note} Write the review to $out.$last" \
-        "$REVIEWER_TOOLS" "$CLAUDE_AUTO_SETTINGS" \
-        || die "Reviewer failed ($REVIEWER_RUNNER error or usage limit). See $RUN_DIR/logs/review-$tag.log"
+        "Act as the Reviewer ($AUTOMATION_DOC, Reviewer$STACK_AUTO_NOTE). $scope Review tag: $tag. Checks log: $check_log (passed).${ui_test_note}${qa_note}${run_review_note}${review_ctx_note} Write the review to $out.$last" \
+        "$REVIEWER_TOOLS" "$CLAUDE_AUTO_SETTINGS"
+    rev_rc=$?
+    [ "$need_review_lock" = 1 ] && release_stage_lock
+    [ "$rev_rc" = 0 ] || die "Reviewer failed ($REVIEWER_RUNNER error or usage limit). See $RUN_DIR/logs/review-$tag.log"
     verify_changed_paths planner_reviewer || die "Reviewer modified files outside planning/. Inspect git status."
     verdict=$(sed -n '1s/^VERDICT:[[:space:]]*//p' "$out" 2>/dev/null | tr -d '[:space:]')
     git add -A && git commit -q -m "Add automated review $tag"
@@ -979,24 +1343,26 @@ review() {
     fi
     git rev-parse HEAD > "$BASE_FILE.review"; echo "$out" > "$BASE_FILE.review-file"
     case "$verdict" in
-        pass) qf=$(qa_file)
+        pass) update_run_state ready-for-signoff "" 0
+              qf=$(qa_file)
               if [ -n "$qf" ] && [ -f "$qf" ]; then
-                  notify "Ready for sign-off" "Code review passed ($out). Smoke-test on $QA_TARGET (or run $qf), then run: scripts/run-plan.sh signoff (or qa)$(wording_note)"
+                  notify "Ready for sign-off" "Code review passed ($out). Smoke-test on $QA_TARGET (or run $qf), then run: $RUN_CMD_PREFIX signoff (or qa)$(wording_note)"
               else
-                  notify "Ready for sign-off" "Code review passed ($out). Smoke-test on $QA_TARGET, then run: scripts/run-plan.sh signoff$(wording_note)"
+                  notify "Ready for sign-off" "Code review passed ($out). Smoke-test on $QA_TARGET, then run: $RUN_CMD_PREFIX signoff$(wording_note)"
               fi ;;
         fix)  if [ "$round" -le "$MAX_REVIEW_ROUNDS" ]; then log "Review asked for fixes"; execute
-              else notify "Review failed" "Findings remain after $MAX_REVIEW_ROUNDS fix round(s). Read $out, resolve, then run: scripts/run-plan.sh execute"; fi ;;
-        *)    if [ "$(questions_sum)" != "$q" ]; then
+              else update_run_state failed "" 0; notify "Review failed" "Findings remain after $MAX_REVIEW_ROUNDS fix round(s). Read $out, resolve, then run: $RUN_CMD_PREFIX execute"; fi ;;
+        *)    update_run_state blocked "" 0
+              if [ "$(questions_sum)" != "$q" ]; then
                   triage_questions "review-$tag" "$before_q" ""
                   case "$TRIAGE_STATUS" in
                       resolved|answered)
-                          notify "Review questions resolved" "Specs updated ($out). Run: scripts/run-plan.sh review --redo (or execute)" ;;
+                          notify "Review questions resolved" "Specs updated ($out). Run: $RUN_CMD_PREFIX review --redo (or execute)" ;;
                       *)
-                          notify "Review needs decision" "Read $out. Run: scripts/run-plan.sh answer, then scripts/run-plan.sh execute (or review --redo)" ;;
+                          notify "Review needs decision" "Read $out. Run: $RUN_CMD_PREFIX answer, then $RUN_CMD_PREFIX execute (or review --redo)" ;;
                   esac
               else
-                  notify "Review needs decision" "Read $out and $QUESTIONS, resolve, then run: scripts/run-plan.sh execute (or review --redo)"
+                  notify "Review needs decision" "Read $out and $QUESTIONS, resolve, then run: $RUN_CMD_PREFIX execute (or review --redo)"
               fi ;;
     esac
 }
@@ -1006,13 +1372,17 @@ latest_review_file() {
         rf=$(cat "$BASE_FILE.review-file")
         [ -f "$rf" ] && { printf '%s\n' "$rf"; return; }
     fi
-    ls -t planning/reviews/*.md 2>/dev/null | head -1 || true
+    if [ -n "$RUN_ID" ]; then
+        ls -t planning/reviews/*-"${RUN_ID}"-review-*.md 2>/dev/null | head -1 || true
+    else
+        ls -t planning/reviews/*.md 2>/dev/null | head -1 || true
+    fi
 }
 
 # Interactive Step 5: Human sign-off & feedback gate (Options A + C).
 # Prints the Reviewer's Sign-off Brief and prompts: [a] approve & finish, [f] request changes, [q] quit.
 signoff() {
-    # If the developer edited planning/FEEDBACK.md before running signoff, keep it intact until [f].
+    # If the developer edited $FEEDBACK_FILE before running signoff, keep it intact until [f].
     branch=$(git rev-parse --abbrev-ref HEAD)
     case "$branch" in
         auto/*) ;;
@@ -1022,7 +1392,7 @@ signoff() {
     rev_file=$(latest_review_file)
 
     if ! has_tty; then
-        die "scripts/run-plan.sh signoff requires an interactive terminal (/dev/tty)."
+        die "$RUN_CMD_PREFIX signoff requires an interactive terminal (/dev/tty)."
     fi
 
     printf '\n============================================================\n' > /dev/tty
@@ -1038,7 +1408,7 @@ signoff() {
             printf '(No "## Sign-off Brief" section in %s — inspect the review file directly.)\n\n' "$rev_file" > /dev/tty
         fi
     else
-        printf 'Warning: no automated review file found yet. Consider running: scripts/run-plan.sh review\n\n' > /dev/tty
+        printf 'Warning: no automated review file found yet. Consider running: %s review\n\n' "$RUN_CMD_PREFIX" > /dev/tty
     fi
 
     wc=$(wording_questions_count)
@@ -1066,11 +1436,17 @@ signoff() {
                     esac
                 fi
                 log "Sign-off approved on $branch"
-                notify "Ready to merge" "Sign-off approved on $branch. Next: git checkout main && git merge $branch && scripts/clean-run.sh"
+                update_run_state approved "" 0
+                if [ -n "$RUN_ID" ]; then
+                    notify "Ready to merge" "Sign-off approved on $branch. Next: scripts/run-plan.sh merge $RUN_ID"
+                else
+                    notify "Ready to merge" "Sign-off approved on $branch. Next: git checkout main && git merge $branch && scripts/clean-run.sh"
+                fi
                 return 0
                 ;;
             f|F)
                 fround=$(( $(qa_round) + 1 ))
+                mkdir -p "$(dirname "$FEEDBACK_FILE")"
                 if [ -f "$FEEDBACK_FILE" ] && [ -n "$(git status --porcelain -- "$FEEDBACK_FILE")" ]; then
                     printf 'Using uncommitted feedback from %s.\n' "$FEEDBACK_FILE" > /dev/tty
                 else
@@ -1102,10 +1478,18 @@ signoff() {
                 ensure_branch
                 q=$(questions_sum)
                 before_q="$ARBITER_DIR/signoff-$fround-before.txt"
-                arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
+                if [ -f "$QUESTIONS" ]; then
+                    arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
+                else
+                    : > "$before_q"
+                fi
+                fb_scope_note=""
+                if [ -n "$RUN_ID" ]; then
+                    fb_scope_note=" Plan file: $PLAN_FILE. Questions file: $QUESTIONS. Name fix tasks ${RUN_ID}-NN-<slug>.md."
+                fi
                 log "Sign-off feedback round $fround ($PLANNER_RUNNER/$PLANNER_MODEL)"
                 run_agent planner "$PLANNER_RUNNER" "$PLANNER_MODEL" "$RUN_DIR/logs/signoff-$fround.log" \
-                    "Act as the Planner (AGENTS.md, $AUTOMATION_DOC section Planner, Sign-off feedback$STACK_AUTO_NOTE). Feedback file: $FEEDBACK_FILE. Process feedback round $fround." \
+                    "Act as the Planner (AGENTS.md, $AUTOMATION_DOC section Planner, Sign-off feedback$STACK_AUTO_NOTE). Feedback file: $FEEDBACK_FILE.${fb_scope_note} Process feedback round $fround." \
                     "$PLANNER_TOOLS" "$CLAUDE_AUTO_SETTINGS" \
                     || die "Planner failed on sign-off feedback ($PLANNER_RUNNER error or usage limit). See $RUN_DIR/logs/signoff-$fround.log"
                 verify_changed_paths planner_reviewer || die "Planner modified files outside planning/. Inspect git status."
@@ -1122,12 +1506,12 @@ signoff() {
                                 signoff_resume
                                 return
                             fi
-                            notify "Feedback questions resolved" "Sign-off round $fround: specs updated. Run: scripts/run-plan.sh signoff --resume" ;;
+                            notify "Feedback questions resolved" "Sign-off round $fround: specs updated. Run: $RUN_CMD_PREFIX signoff --resume" ;;
                         *)
-                            notify "Feedback has questions" "Sign-off round $fround: run scripts/run-plan.sh answer, then scripts/run-plan.sh signoff --resume" ;;
+                            notify "Feedback has questions" "Sign-off round $fround: run $RUN_CMD_PREFIX answer, then $RUN_CMD_PREFIX signoff --resume" ;;
                     esac
                 else
-                    notify "Fix tasks ready" "Sign-off round $fround: review planning/PLAN.md (Feedback Coverage) and $PENDING/ for approval, then run: scripts/run-plan.sh execute"
+                    notify "Fix tasks ready" "Sign-off round $fround: review $PLAN_FILE (Feedback Coverage) and $PENDING/ for approval, then run: $RUN_CMD_PREFIX execute"
                 fi
                 return 0
                 ;;
@@ -1141,16 +1525,24 @@ signoff() {
 
 # After resolving blocking questions raised by a sign-off feedback round.
 signoff_resume() {
-    [ -f "$FEEDBACK_FILE" ] || die "Missing $FEEDBACK_FILE. Run: scripts/run-plan.sh signoff"
+    [ -f "$FEEDBACK_FILE" ] || die "Missing $FEEDBACK_FILE. Run: $RUN_CMD_PREFIX signoff"
     fround=$(qa_round)
-    [ "$fround" -gt 0 ] || die "No feedback round to resume. Run: scripts/run-plan.sh signoff"
+    [ "$fround" -gt 0 ] || die "No feedback round to resume. Run: $RUN_CMD_PREFIX signoff"
     ensure_branch
     q=$(questions_sum)
     before_q="$ARBITER_DIR/signoff-$fround-resume-before.txt"
-    arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
+    if [ -f "$QUESTIONS" ]; then
+        arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
+    else
+        : > "$before_q"
+    fi
+    fb_scope_note=""
+    if [ -n "$RUN_ID" ]; then
+        fb_scope_note=" Plan file: $PLAN_FILE. Questions file: $QUESTIONS. Name fix tasks ${RUN_ID}-NN-<slug>.md."
+    fi
     log "Sign-off feedback round $fround resumed ($PLANNER_RUNNER/$PLANNER_MODEL)"
     run_agent planner "$PLANNER_RUNNER" "$PLANNER_MODEL" "$RUN_DIR/logs/signoff-$fround-resume.log" \
-        "Act as the Planner (AGENTS.md, $AUTOMATION_DOC section Planner, Sign-off feedback, Resume$STACK_AUTO_NOTE). Feedback file: $FEEDBACK_FILE. Resume feedback round $fround." \
+        "Act as the Planner (AGENTS.md, $AUTOMATION_DOC section Planner, Sign-off feedback, Resume$STACK_AUTO_NOTE). Feedback file: $FEEDBACK_FILE.${fb_scope_note} Resume feedback round $fround." \
         "$PLANNER_TOOLS" "$CLAUDE_AUTO_SETTINGS" \
         || die "Planner failed on sign-off resume ($PLANNER_RUNNER error or usage limit). See $RUN_DIR/logs/signoff-$fround-resume.log"
     verify_changed_paths planner_reviewer || die "Planner modified files outside planning/. Inspect git status."
@@ -1159,21 +1551,21 @@ signoff_resume() {
         triage_questions "signoff-$fround-resume" "$before_q" ""
         case "$TRIAGE_STATUS" in
             resolved|answered)
-                notify "Feedback questions resolved" "Sign-off round $fround: specs updated. Run: scripts/run-plan.sh signoff --resume" ;;
+                notify "Feedback questions resolved" "Sign-off round $fround: specs updated. Run: $RUN_CMD_PREFIX signoff --resume" ;;
             *)
-                notify "Feedback has questions" "Sign-off round $fround: run scripts/run-plan.sh answer, then scripts/run-plan.sh signoff --resume" ;;
+                notify "Feedback has questions" "Sign-off round $fround: run $RUN_CMD_PREFIX answer, then $RUN_CMD_PREFIX signoff --resume" ;;
         esac
     else
-        notify "Fix tasks ready" "Sign-off round $fround: review planning/PLAN.md (Feedback Coverage) and $PENDING/ for approval, then run: scripts/run-plan.sh execute"
+        notify "Fix tasks ready" "Sign-off round $fround: review $PLAN_FILE (Feedback Coverage) and $PENDING/ for approval, then run: $RUN_CMD_PREFIX execute"
     fi
 }
 
 qa() {
     file=$(qa_file)
-    { [ -n "$file" ] && [ -f "$file" ]; } || die "planning/PLAN.md names no QA file that exists (line 'QA: planning/qa/...')."
+    { [ -n "$file" ] && [ -f "$file" ]; } || die "$PLAN_FILE names no QA file that exists (line 'QA: planning/qa/...')."
     if grep -qiE '^Status:[[:space:]]*superseded' "$file"; then
         reason=$(grep -iE '^Status:[[:space:]]*superseded' "$file" | head -1)
-        die "$file is superseded ($reason). Update the 'QA:' line in planning/PLAN.md to the active QA file."
+        die "$file is superseded ($reason). Update the 'QA:' line in $PLAN_FILE to the active QA file."
     fi
     # Your results are the only change expected: commit them so the branch is clean.
     if [ -n "$(git status --porcelain -- "$file")" ]; then
@@ -1191,16 +1583,29 @@ qa() {
     comments=$(printf '%s\n' "$results" | awk -F'\t' '($2 == "pass" || $2 == "n/a") && $3 == 1 { printf "%s ", $1 }')
     if [ -z "$fails" ] && [ -z "$comments" ]; then
         log "QA passed: $file"
-        notify "Ready to merge" "QA passed ($file). Merge the branch.$(wording_note)"
+        update_run_state approved "" 0
+        if [ -n "$RUN_ID" ]; then
+            notify "Ready to merge" "QA passed ($file). Next: scripts/run-plan.sh merge $RUN_ID$(wording_note)"
+        else
+            notify "Ready to merge" "QA passed ($file). Merge the branch.$(wording_note)"
+        fi
         return
     fi
     qround=$(( $(qa_round) + 1 ))
     q=$(questions_sum)
     before_q="$ARBITER_DIR/qa-$qround-before.txt"
-    arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
+    if [ -f "$QUESTIONS" ]; then
+        arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
+    else
+        : > "$before_q"
+    fi
+    qa_scope_note=""
+    if [ -n "$RUN_ID" ]; then
+        qa_scope_note=" Plan file: $PLAN_FILE. Questions file: $QUESTIONS. Name fix tasks ${RUN_ID}-NN-<slug>.md."
+    fi
     log "QA round $qround ($PLANNER_RUNNER/$PLANNER_MODEL): failed use cases ${fails:-none}; comments on ${comments:-none}"
     run_agent planner "$PLANNER_RUNNER" "$PLANNER_MODEL" "$RUN_DIR/logs/qa-$qround.log" \
-        "Act as the Planner (AGENTS.md, $AUTOMATION_DOC section Planner, QA failures$STACK_AUTO_NOTE). QA file: $file. Failed use cases: ${fails:-none}. Use cases with comments: ${comments:-none}. Add the next Results table as '## Results, round $((qround + 1))'." \
+        "Act as the Planner (AGENTS.md, $AUTOMATION_DOC section Planner, QA failures$STACK_AUTO_NOTE). QA file: $file.${qa_scope_note} Failed use cases: ${fails:-none}. Use cases with comments: ${comments:-none}. Add the next Results table as '## Results, round $((qround + 1))'." \
         "$PLANNER_TOOLS" "$CLAUDE_AUTO_SETTINGS" \
         || die "Planner failed on the QA failures ($PLANNER_RUNNER error or usage limit). See $RUN_DIR/logs/qa-$qround.log"
     verify_changed_paths planner_reviewer || die "Planner modified files outside planning/. Inspect git status."
@@ -1217,28 +1622,36 @@ qa() {
                     qa_resume
                     return
                 fi
-                notify "QA questions resolved" "QA round $qround: specs updated. Run: scripts/run-plan.sh qa --resume" ;;
+                notify "QA questions resolved" "QA round $qround: specs updated. Run: $RUN_CMD_PREFIX qa --resume" ;;
             *)
-                notify "QA fix tasks have questions" "QA round $qround: run scripts/run-plan.sh answer, then scripts/run-plan.sh qa --resume" ;;
+                notify "QA fix tasks have questions" "QA round $qround: run $RUN_CMD_PREFIX answer, then $RUN_CMD_PREFIX qa --resume" ;;
         esac
     else
-        notify "Fix tasks ready" "QA round $qround: review $PENDING/ and the new Results table in $file for approval, then run: scripts/run-plan.sh execute"
+        notify "Fix tasks ready" "QA round $qround: review $PENDING/ and the new Results table in $file for approval, then run: $RUN_CMD_PREFIX execute"
     fi
 }
 
 # After the developer answered, in the design chat, the questions a QA round raised.
 qa_resume() {
     file=$(qa_file)
-    { [ -n "$file" ] && [ -f "$file" ]; } || die "planning/PLAN.md names no QA file that exists (line 'QA: planning/qa/...')."
+    { [ -n "$file" ] && [ -f "$file" ]; } || die "$PLAN_FILE names no QA file that exists (line 'QA: planning/qa/...')."
     qround=$(qa_round)
-    [ "$qround" -gt 0 ] || die "No QA round to resume. Run: scripts/run-plan.sh qa"
+    [ "$qround" -gt 0 ] || die "No QA round to resume. Run: $RUN_CMD_PREFIX qa"
     ensure_branch
     q=$(questions_sum)
     before_q="$ARBITER_DIR/qa-$qround-resume-before.txt"
-    arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
+    if [ -f "$QUESTIONS" ]; then
+        arbiter_py snapshot-questions "$QUESTIONS" > "$before_q"
+    else
+        : > "$before_q"
+    fi
+    qa_scope_note=""
+    if [ -n "$RUN_ID" ]; then
+        qa_scope_note=" Plan file: $PLAN_FILE. Questions file: $QUESTIONS. Name fix tasks ${RUN_ID}-NN-<slug>.md."
+    fi
     log "QA round $qround resumed ($PLANNER_RUNNER/$PLANNER_MODEL) after the design answers"
     run_agent planner "$PLANNER_RUNNER" "$PLANNER_MODEL" "$RUN_DIR/logs/qa-$qround-resume.log" \
-        "Act as the Planner (AGENTS.md, $AUTOMATION_DOC section Planner, QA failures, Resume$STACK_AUTO_NOTE). QA file: $file. Resume QA round $qround." \
+        "Act as the Planner (AGENTS.md, $AUTOMATION_DOC section Planner, QA failures, Resume$STACK_AUTO_NOTE). QA file: $file.${qa_scope_note} Resume QA round $qround." \
         "$PLANNER_TOOLS" "$CLAUDE_AUTO_SETTINGS" \
         || die "Planner failed on the QA resume ($PLANNER_RUNNER error or usage limit). See $RUN_DIR/logs/qa-$qround-resume.log"
     verify_changed_paths planner_reviewer || die "Planner modified files outside planning/. Inspect git status."
@@ -1247,19 +1660,22 @@ qa_resume() {
         triage_questions "qa-$qround-resume" "$before_q" ""
         case "$TRIAGE_STATUS" in
             resolved|answered)
-                notify "QA questions resolved" "QA round $qround: specs updated. Run: scripts/run-plan.sh qa --resume" ;;
+                notify "QA questions resolved" "QA round $qround: specs updated. Run: $RUN_CMD_PREFIX qa --resume" ;;
             *)
-                notify "QA fix tasks have questions" "QA round $qround: run scripts/run-plan.sh answer, then scripts/run-plan.sh qa --resume" ;;
+                notify "QA fix tasks have questions" "QA round $qround: run $RUN_CMD_PREFIX answer, then $RUN_CMD_PREFIX qa --resume" ;;
         esac
     else
-        notify "Fix tasks ready" "QA round $qround: review $PENDING/ and the last Results table in $file for approval, then run: scripts/run-plan.sh execute"
+        notify "Fix tasks ready" "QA round $qround: review $PENDING/ and the last Results table in $file for approval, then run: $RUN_CMD_PREFIX execute"
     fi
 }
 
 # Resolves all open blocking questions (via Spec Arbiter) and accumulated wording notes.
 answer() {
     [ -z "$(changed_paths)" ] || die "Working tree not clean. Commit or stash first."
-    [ -f "$QUESTIONS" ] || die "Missing $QUESTIONS."
+    if [ ! -f "$QUESTIONS" ]; then
+        echo "No open questions ($QUESTIONS does not exist)."
+        return 0
+    fi
 
     blocking_count=$(arbiter_py list-questions "$QUESTIONS" --blocking | wc -l | tr -d ' ')
     wording_count=$(wording_questions_count)
@@ -1273,7 +1689,7 @@ answer() {
         log "Answering $blocking_count blocking question(s) in $QUESTIONS"
         triage_questions "answer-$(date '+%H%M%S')" "" ""
         if [ "$TRIAGE_STATUS" = "quit" ]; then
-            die "Stopped answering questions. Re-run: scripts/run-plan.sh answer"
+            die "Stopped answering questions. Re-run: $RUN_CMD_PREFIX answer"
         fi
     fi
 
@@ -1345,20 +1761,20 @@ answer() {
 
     rem_b=$(arbiter_py list-questions "$QUESTIONS" --blocking | wc -l | tr -d ' ')
     rem_w=$(wording_questions_count)
-    left=$(ls "$PENDING"/*.md 2>/dev/null | wc -l | tr -d ' ')
+    left=$(list_pending_tasks | wc -l | tr -d ' ')
     echo ""
     echo "Remaining in $QUESTIONS: $rem_b blocking, $rem_w wording."
     if [ "$rem_b" = 0 ] && [ "$left" -gt 0 ]; then
-        echo "Next: scripts/run-plan.sh execute"
+        echo "Next: $RUN_CMD_PREFIX execute"
     fi
 }
 
-case "${1:-}" in
-    plan)            shift; plan "$*" ;;
+case "$SUBCMD" in
+    plan)            plan "$*" ;;
     execute)         execute ;;
-    review)          shift; review "${1:-}" ;;
-    signoff|approve) if [ "${2:-}" = "--resume" ]; then signoff_resume; else signoff; fi ;;
-    qa)              if [ "${2:-}" = "--resume" ]; then qa_resume; else qa; fi ;;
+    review)          review "${1:-}" ;;
+    signoff|approve) if [ "${1:-}" = "--resume" ]; then signoff_resume; else signoff; fi ;;
+    qa)              if [ "${1:-}" = "--resume" ]; then qa_resume; else qa; fi ;;
     answer)          answer ;;
-    *)               sed -n '2,15p' "$0"; exit 1 ;;
+    *)               sed -n '2,24p' "$0"; exit 1 ;;
 esac

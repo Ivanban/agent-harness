@@ -1,6 +1,6 @@
 # Task file format
 
-Used by the planner to write task files in `planning/tasks/pending/`. Executors and testers do not need to read this file.
+Used by the planner to write task files in `planning/tasks/pending/`. Executors and testers do not need to read this file. In single-run mode, task IDs are 3-digit numbers (`001`, `002`, ...); in parallel runs (`--run <slug>`), task IDs are run-scoped (`<slug>-01`, `<slug>-02`, ...) so concurrent branches never collide.
 
 `Skills:` is optional: omit it unless the task does something unusual (see the skill index in the project's stack/project rules). `Read:` lists section or rule IDs only, as a fallback for the quoted rules. Every task has a **Rules** section that quotes each spec rule it depends on, verbatim, with its ID, and the conflict line shown below. Keep required reading per task (`AGENTS.md`, stack rules, project rules, the task file) concise — aim for ≤ 6k words (10k hard cap) and about 2–4 files and 4–6 requirements per task so smaller/open-source models execute reliably.
 
@@ -14,7 +14,7 @@ Used by the planner to write task files in `planning/tasks/pending/`. Executors 
 - `build-only`: glue code with no logic of its own.
 
 ```md
-# 00N — Title
+# 00N — Title                    <- or `<slug>-01 — Title` in parallel `--run <slug>` mode
 
 Role: Tester                     <- only for test tasks; omitted means Executor
 Read: a.md (R4, R7), b.md (A5)   <- rule IDs only; fallback for the Rules section

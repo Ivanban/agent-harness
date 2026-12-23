@@ -12,6 +12,10 @@
     "swift test *"
   ],
   "reviewPreflight": "pgrep -x Xcode >/dev/null || { echo 'Review needs Xcode open with the project (the reviewer renders previews through it). Open it, then run: scripts/run-plan.sh review' >&2; exit 1; }",
+  "reviewPreflightWhenVerification": ["preview"],
+  "reviewLockWhenVerification": ["preview"],
+  "slotEnvScript": "scripts/slot-env.sh",
+  "reviewContextScript": "scripts/review-context.sh",
   "mcpServers": {
     "sosumi": {
       "recommended": true,
@@ -85,6 +89,9 @@
       "mcp__sosumi"
     ],
     "reviewer": [
+      "${XCODE_MCP}__XcodeListWorkspaces",
+      "${XCODE_MCP}__XcodeOpenWorkspace",
+      "${XCODE_MCP}__XcodeCloseWorkspace",
       "${XCODE_MCP}__RenderPreview",
       "mcp__sosumi"
     ]

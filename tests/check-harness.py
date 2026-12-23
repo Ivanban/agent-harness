@@ -85,6 +85,8 @@ def test_syntax() -> None:
         "bin/init.sh",
         "core/scripts/check.sh",
         "core/scripts/clean-run.sh",
+        "stacks/ios-swift/scripts/slot-env.sh",
+        "stacks/ios-swift/scripts/review-context.sh",
         "stacks/ios-swift/templates/build.sh",
         "stacks/ios-swift/templates/test.sh",
         "stacks/android-kotlin/scripts/lint-guards.sh",
@@ -1100,7 +1102,299 @@ def test_ios_templates() -> None:
         dest_idx = xb_calls[1].index("-destination")
         assert xb_calls[1][dest_idx + 1] == "platform=iOS Simulator,id=UDID-27-3-PRO", xb_calls[1]
 
+        # Pinned SIMULATOR_UDID selects exact simulator directly
+        pinned_env = dict(env, SIMULATOR_UDID="UDID-27-3-BASE")
+        pinned_out = run(["scripts/test.sh"], cwd=proj, env=pinned_env).stdout
+        assert "iPhone 17" in pinned_out and "UDID-27-3-BASE" in pinned_out, pinned_out
+        xb_calls = [json.loads(line) for line in xb_log.read_text(encoding="utf-8").splitlines()]
+        dest_idx = xb_calls[2].index("-destination")
+        assert xb_calls[2][dest_idx + 1] == "platform=iOS Simulator,id=UDID-27-3-BASE", xb_calls[2]
+
     print("PASS: test_ios_templates")
+
+
+def test_ios_slot_env_and_review_context() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        fake_bin = tmp / "fakebin"
+        fake_bin.mkdir()
+        created_log = tmp / "sim-created.log"
+
+        runtimes_payload = {
+            "runtimes": [
+                {
+                    "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-27-3",
+                    "isAvailable": True,
+                }
+            ]
+        }
+        devices_payload = {
+            "devices": {
+                "com.apple.CoreSimulator.SimRuntime.iOS-27-3": [
+                    {"udid": "UDID-EXISTING-SLOT-2", "name": "Timall-Slot-2", "isAvailable": True},
+                ]
+            }
+        }
+        devicetypes_payload = {
+            "devicetypes": [
+                {"identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro", "name": "iPhone 18 Pro"},
+            ]
+        }
+        mock_xcrun = fake_bin / "xcrun"
+        mock_xcrun.write_text(
+            f"#!/usr/bin/env python3\n"
+            f"import json, sys\n"
+            f"args = sys.argv[1:]\n"
+            f"if args == ['simctl', 'list', 'runtimes', 'available', '-j']:\n"
+            f"    print({json.dumps(json.dumps(runtimes_payload))})\n"
+            f"elif args == ['simctl', 'list', 'devices', 'available', '-j']:\n"
+            f"    print({json.dumps(json.dumps(devices_payload))})\n"
+            f"elif args == ['simctl', 'list', 'devicetypes', '-j']:\n"
+            f"    print({json.dumps(json.dumps(devicetypes_payload))})\n"
+            f"elif args[:2] == ['simctl', 'create']:\n"
+            f"    with open({str(created_log)!r}, 'a') as f:\n"
+            f"        f.write('|'.join(args[2:]) + '\\n')\n"
+            f"    print('UDID-CREATED-SLOT-1')\n"
+            f"else:\n"
+            f"    sys.exit(2)\n",
+            encoding="utf-8",
+        )
+        mock_xcrun.chmod(0o755)
+
+        slot_script = HARNESS_ROOT / "stacks" / "ios-swift" / "scripts" / "slot-env.sh"
+        base_env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}", HARNESS_PROJECT_NAME="Timall", HARNESS_SLOTS="2")
+        base_env.pop("SIMULATOR_UDID", None)
+        base_env.pop("UI_TEST_WORKERS", None)
+
+        # Slot 1 does not exist yet -> created via simctl create
+        out1 = run(["sh", str(slot_script)], cwd=tmp, env=dict(base_env, HARNESS_SLOT="1")).stdout
+        assert "export SIMULATOR=Timall-Slot-1" in out1 or "export SIMULATOR='Timall-Slot-1'" in out1, out1
+        assert "UDID-CREATED-SLOT-1" in out1, out1
+        assert "export UI_TEST_WORKERS=" in out1, out1
+        assert "Timall-Slot-1|com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro|com.apple.CoreSimulator.SimRuntime.iOS-27-3" in created_log.read_text(encoding="utf-8")
+
+        # Slot 2 already exists -> reused without calling simctl create again
+        out2 = run(["sh", str(slot_script)], cwd=tmp, env=dict(base_env, HARNESS_SLOT="2")).stdout
+        assert "UDID-EXISTING-SLOT-2" in out2, out2
+        assert len(created_log.read_text(encoding="utf-8").splitlines()) == 1
+
+        # review-context.sh discovers .xcodeproj inside the worktree
+        wt = tmp / "sample-wt"
+        (wt / "MyApp" / "MyApp.xcodeproj" / "project.xcworkspace").mkdir(parents=True)
+        ctx_script = HARNESS_ROOT / "stacks" / "ios-swift" / "scripts" / "review-context.sh"
+        ctx_out = run(["sh", str(ctx_script)], cwd=wt, env=dict(os.environ, HARNESS_PROJECT_ROOT=str(wt))).stdout
+        assert str((wt / "MyApp" / "MyApp.xcodeproj").resolve()) in ctx_out, ctx_out
+        assert "XcodeOpenWorkspace" in ctx_out, ctx_out
+
+    print("PASS: test_ios_slot_env_and_review_context")
+
+
+def test_parallel_runs_end_to_end() -> None:
+    """Verifies multi-run worktree slot pool, conflict-free planning files, slotEnvScript,
+    conditional preflight & serialized review lock, status, clean merge-back, and slot recycling."""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        fake_bin = tmp / "fakebin"
+        fake_bin.mkdir()
+        proj = tmp / "proj"
+        proj.mkdir()
+
+        run(["git", "init", "-q", "-b", "main"], cwd=proj)
+        run(["git", "config", "user.email", "test@example.com"], cwd=proj)
+        run(["git", "config", "user.name", "Test"], cwd=proj)
+        run(["sh", str(HARNESS_ROOT / "bin" / "init.sh"), "--stack", "none", "--name", "ParApp"], cwd=proj)
+
+        # Configure stack-agnostic parallel hooks directly in harness.json
+        manifest_path = proj / "harness.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["slotEnvScript"] = "scripts/slot-env.sh"
+        manifest["reviewContextScript"] = "scripts/review-ctx.sh"
+        manifest["reviewPreflight"] = f"echo preflight:$HARNESS_RUN_ID >> '{tmp / 'preflight.log'}'"
+        manifest["reviewPreflightWhenVerification"] = ["preview"]
+        manifest["reviewLockWhenVerification"] = ["preview"]
+        manifest["parallel"] = {"maxSlots": 2, "worktreeDir": str(tmp / "wt-pool")}
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        run(["python3", str(proj / ".harness" / "bin" / "sync.py")], cwd=proj)
+
+        slot_log = tmp / "slot-env.log"
+        (proj / "scripts" / "slot-env.sh").write_text(
+            "#!/bin/sh\n"
+            "echo \"export SLOT_RESOURCE=res-$HARNESS_SLOT\"\n",
+            encoding="utf-8",
+        )
+        (proj / "scripts" / "review-ctx.sh").write_text(
+            "#!/bin/sh\n"
+            "echo \"WorkspaceRoot: $HARNESS_PROJECT_ROOT\"\n",
+            encoding="utf-8",
+        )
+        (proj / "scripts" / "build.sh").write_text(
+            f"#!/bin/sh\n"
+            f"printf '%s|%s\\n' \"${{HARNESS_RUN_ID:-single}}\" \"${{SLOT_RESOURCE:-none}}\" >> '{slot_log}'\n"
+            f"exit 0\n",
+            encoding="utf-8",
+        )
+        (proj / "scripts" / "test.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        for s in ("slot-env.sh", "review-ctx.sh", "build.sh", "test.sh"):
+            (proj / "scripts" / s).chmod(0o755)
+
+        (proj / "src").mkdir(exist_ok=True)
+        (proj / "src" / "main.txt").write_text("init\n", encoding="utf-8")
+        (proj / "tests").mkdir(exist_ok=True)
+        (proj / "tests" / ".gitkeep").write_text("", encoding="utf-8")
+        # Put an unrelated pending task on main to verify parallel runs only pick their own scoped tasks.
+        (proj / "planning" / "tasks" / "pending" / "999-unrelated.md").write_text(
+            "# 999 — Unrelated\nVerification: build-only\n\n## Goal\nUntouched.\n",
+            encoding="utf-8",
+        )
+        run(["git", "add", "-A"], cwd=proj)
+        run(["git", "commit", "-q", "-m", "Initial parallel project"], cwd=proj)
+
+        review_events = tmp / "review-events.jsonl"
+        mock_claude = fake_bin / "claude"
+        mock_claude.write_text(
+            f"#!/usr/bin/env python3\n"
+            f"import json, os, re, sys, time\n"
+            f"from pathlib import Path\n"
+            f"prompt = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == '-p' else ' '.join(sys.argv[1:])\n"
+            f"if 'Act as the Planner' in prompt:\n"
+            f"    slug = re.search(r'Parallel run scope: (\\S+)\\.', prompt).group(1)\n"
+            f"    plan_file = re.search(r'Write the plan to (\\S+)', prompt).group(1)\n"
+            f"    Path(plan_file).parent.mkdir(parents=True, exist_ok=True)\n"
+            f"    Path(plan_file).write_text(f'# Plan: {{slug}}\\n\\n- {{slug}}-01\\n- {{slug}}-02\\n')\n"
+            f"    verif = 'preview' if slug in ('editor', 'runner') else 'build-only'\n"
+            f"    Path(f'planning/tasks/pending/{{slug}}-01-first.md').write_text(\n"
+            f"        f'# {{slug}}-01 — First {{slug}}\\nVerification: {{verif}}\\n\\n## Goal\\nFirst.\\n'\n"
+            f"    )\n"
+            f"    Path(f'planning/tasks/pending/{{slug}}-02-second.md').write_text(\n"
+            f"        f'# {{slug}}-02 — Second {{slug}}\\nDepends on: {{slug}}-01\\nVerification: build-only\\n\\n## Goal\\nSecond.\\n'\n"
+            f"    )\n"
+            f"    print(json.dumps({{'type': 'result', 'result': 'planned'}}))\n"
+            f"elif 'Act as the Reviewer' in prompt:\n"
+            f"    out = Path(re.search(r'Write the review to (\\S+\\.md)', prompt).group(1))\n"
+            f"    slug = os.environ.get('HARNESS_RUN_ID', 'single')\n"
+            f"    assert f'WorkspaceRoot: {{Path.cwd().resolve()}}' in prompt, prompt\n"
+            f"    t0 = time.time()\n"
+            f"    time.sleep(0.4)\n"
+            f"    t1 = time.time()\n"
+            f"    with open({str(review_events)!r}, 'a', encoding='utf-8') as fh:\n"
+            f"        fh.write(json.dumps({{'run': slug, 'start': t0, 'end': t1}}) + '\\n')\n"
+            f"    out.write_text('VERDICT: pass\\n\\n## Findings\\nNone.\\n\\n## Checked\\nOk.\\n\\n## Sign-off Brief\\n- Done.\\n')\n"
+            f"    print(json.dumps({{'type': 'result', 'result': 'reviewed'}}))\n",
+            encoding="utf-8",
+        )
+        mock_claude.chmod(0o755)
+
+        mock_oc = fake_bin / "opencode"
+        mock_oc.write_text(
+            "#!/usr/bin/env python3\n"
+            "import os, re, sys\n"
+            "from pathlib import Path\n"
+            "prompt = sys.argv[-1]\n"
+            "tf = Path(re.search(r'Run task (\\S+)', prompt).group(1))\n"
+            "slug = os.environ.get('HARNESS_RUN_ID', 'single')\n"
+            "Path(f'src/{slug}-{tf.stem}.txt').write_text('ok\\n')\n"
+            "tf.write_text(tf.read_text() + '\\n## Handover\\n- **Build**: ok\\n')\n",
+            encoding="utf-8",
+        )
+        mock_oc.chmod(0o755)
+
+        env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}")
+
+        # 1. Plan two runs in parallel slots (slot-1 and slot-2)
+        run(["scripts/run-plan.sh", "--run", "editor", "plan", "Editor phase"], cwd=proj, env=env)
+        run(["scripts/run-plan.sh", "--run", "runner", "plan", "Runner phase"], cwd=proj, env=env)
+
+        wt1 = tmp / "wt-pool" / "slot-1"
+        wt2 = tmp / "wt-pool" / "slot-2"
+        assert (wt1 / "planning" / "plans" / "editor.md").is_file()
+        assert (wt2 / "planning" / "plans" / "runner.md").is_file()
+        assert (wt1 / "planning" / "questions" / "editor.md").is_file()
+        assert (wt2 / "planning" / "questions" / "runner.md").is_file()
+
+        # Third run should fail cleanly because maxSlots == 2
+        overflow = run(["scripts/run-plan.sh", "--run", "extra", "plan", "Overflow"], cwd=proj, env=env, check=False)
+        assert overflow.returncode == 1 and "all 2 worktree slot(s) are in use" in overflow.stderr, overflow.stderr
+
+        # 2. Execute both runs CONCURRENTLY with --non-interactive
+        p1 = subprocess.Popen(
+            ["scripts/run-plan.sh", "--run", "editor", "--non-interactive", "execute"],
+            cwd=proj,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        p2 = subprocess.Popen(
+            ["scripts/run-plan.sh", "--run", "runner", "--non-interactive", "execute"],
+            cwd=proj,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        o1, e1 = p1.communicate(timeout=60)
+        o2, e2 = p2.communicate(timeout=60)
+        assert p1.returncode == 0, f"editor failed:\n{o1}\n{e1}"
+        assert p2.returncode == 0, f"runner failed:\n{o2}\n{e2}"
+        assert (wt1 / "planning" / "tasks" / "done" / "editor-01-first.md").is_file(), f"editor-01 not done:\n{o1}\n{e1}"
+        assert (wt1 / "planning" / "tasks" / "done" / "editor-02-second.md").is_file(), f"editor-02 not done:\n{o1}\n{e1}"
+        assert (wt2 / "planning" / "tasks" / "done" / "runner-01-first.md").is_file(), f"runner-01 not done:\n{o2}\n{e2}"
+        assert (wt2 / "planning" / "tasks" / "done" / "runner-02-second.md").is_file(), f"runner-02 not done:\n{o2}\n{e2}"
+
+        # Unrelated task 999 on main was NOT touched by either parallel run
+        assert (wt1 / "planning" / "tasks" / "pending" / "999-unrelated.md").is_file()
+        assert (wt2 / "planning" / "tasks" / "pending" / "999-unrelated.md").is_file()
+
+        # Slot resources were isolated per run
+        slot_entries = set(slot_log.read_text(encoding="utf-8").splitlines())
+        assert "editor|res-1" in slot_entries and "runner|res-2" in slot_entries, slot_entries
+
+        # Preview reviews were strictly serialized (intervals must not overlap)
+        evts = [json.loads(line) for line in review_events.read_text(encoding="utf-8").splitlines()]
+        assert len(evts) == 2, evts
+        evts.sort(key=lambda x: x["start"])
+        assert evts[0]["end"] <= evts[1]["start"] + 0.02, f"Reviews overlapped despite lock: {evts}"
+
+        # Status lists both runs cleanly
+        st = run(["scripts/run-plan.sh", "status"], cwd=proj, env=env).stdout
+        assert "editor" in st and "runner" in st and "ready-for-signoff" in st, st
+
+        # 3. Clean merge-back of both runs into main with zero conflicts
+        run(["scripts/run-plan.sh", "merge", "editor"], cwd=proj, env=env)
+        run(["scripts/run-plan.sh", "merge", "runner"], cwd=proj, env=env)
+        assert (proj / "planning" / "plans" / "editor.md").is_file()
+        assert (proj / "planning" / "plans" / "runner.md").is_file()
+        assert (proj / "planning" / "tasks" / "done" / "editor-01-first.md").is_file()
+        assert (proj / "planning" / "tasks" / "done" / "runner-01-first.md").is_file()
+        assert len(list((proj / "planning" / "reviews").glob("*-editor-review-1.md"))) == 1
+        assert len(list((proj / "planning" / "reviews").glob("*-runner-review-1.md"))) == 1
+
+        # 4. Slot-1 is recycled for a new non-preview run (`core`), and review preflight is SKIPPED!
+        (tmp / "preflight.log").unlink(missing_ok=True)
+        run(["scripts/run-plan.sh", "--run", "core", "plan", "Core logic"], cwd=proj, env=env)
+        assert (wt1 / "planning" / "plans" / "core.md").is_file(), "Expected slot-1 to be recycled!"
+        res3 = subprocess.run(
+            ["scripts/run-plan.sh", "--run", "core", "--non-interactive", "execute"],
+            cwd=proj,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            start_new_session=True,
+        )
+        assert res3.returncode == 0, res3.stdout + res3.stderr
+        assert not (tmp / "preflight.log").exists(), "Preflight should be skipped when no preview tasks exist!"
+
+        # 5. Clean releases the slot cleanly
+        run(["scripts/run-plan.sh", "clean", "core", "--force"], cwd=proj, env=env)
+        st_after = run(["scripts/run-plan.sh", "status"], cwd=proj, env=env).stdout
+        assert "No active parallel runs." in st_after and "Warm free slot(s):" in st_after, st_after
+
+    print("PASS: test_parallel_runs_end_to_end")
 
 
 def test_pluggable_runners_and_signoff() -> None:
@@ -1124,7 +1418,9 @@ def test_pluggable_runners_and_signoff() -> None:
         (proj / "scripts" / "build.sh").chmod(0o755)
         (proj / "scripts" / "test.sh").chmod(0o755)
         (proj / "src").mkdir(exist_ok=True)
+        (proj / "src" / "main.txt").write_text("init\n", encoding="utf-8")
         (proj / "tests").mkdir(exist_ok=True)
+        (proj / "tests" / ".gitkeep").write_text("", encoding="utf-8")
         (proj / "docs" / "spec" / "core.md").write_text("# Core\n\nR1. Greet cleanly.\n", encoding="utf-8")
 
         runner_calls = tmp / "runner-calls.jsonl"
@@ -1330,7 +1626,9 @@ def main() -> int:
     test_ui_test_suite_scoping()
     test_review_scoped_ui_tests()
     test_ios_templates()
+    test_ios_slot_env_and_review_context()
     test_pluggable_runners_and_signoff()
+    test_parallel_runs_end_to_end()
     print("\nALL HARNESS CHECKS PASSED")
     return 0
 

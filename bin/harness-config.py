@@ -37,6 +37,8 @@ UNIVERSAL_PROTECTED_PATHS = [
 UNIVERSAL_EXECUTOR_EXTRA_DENY = [
     "planning/tasks/done/**",
     "planning/PLAN.md",
+    "planning/plans/**",
+    "planning/feedback/**",
     "planning/reviews/**",
     "planning/run/**",
 ]
@@ -149,6 +151,10 @@ def load_merged_config(
     role_tools: dict[str, list[str]] = {"planner": [], "reviewer": []}
     tool_vars: dict[str, str] = {}
     review_preflights: list[str] = []
+    review_preflight_verifications: list[str] = []
+    review_lock_verifications: list[str] = []
+    slot_env_script: str = ""
+    review_context_script: str = ""
     stack_manifests: dict[str, dict[str, Any]] = {}
 
     rel_harness = os.path.relpath(harness_dir, project_root).replace(os.sep, "/")
@@ -173,6 +179,12 @@ def load_merged_config(
         prerequisites.extend(sm.get("prerequisites", []))
         if sm.get("reviewPreflight"):
             review_preflights.append(str(sm["reviewPreflight"]))
+        review_preflight_verifications.extend(sm.get("reviewPreflightWhenVerification") or [])
+        review_lock_verifications.extend(sm.get("reviewLockWhenVerification") or [])
+        if sm.get("slotEnvScript"):
+            slot_env_script = f"{rel_harness}/stacks/{stack_name}/{str(sm['slotEnvScript']).lstrip('/')}"
+        if sm.get("reviewContextScript"):
+            review_context_script = f"{rel_harness}/stacks/{stack_name}/{str(sm['reviewContextScript']).lstrip('/')}"
         for role in ("planner", "reviewer"):
             role_tools[role].extend((sm.get("roleTools") or {}).get(role, []))
         for var_name, var_val in (sm.get("toolVars") or {}).items():
@@ -206,6 +218,14 @@ def load_merged_config(
 
     if "reviewPreflight" in project:
         review_preflight = project["reviewPreflight"] or ""
+    if "reviewPreflightWhenVerification" in project:
+        review_preflight_verifications = list(project["reviewPreflightWhenVerification"] or [])
+    if "reviewLockWhenVerification" in project:
+        review_lock_verifications = list(project["reviewLockWhenVerification"] or [])
+    if "slotEnvScript" in project:
+        slot_env_script = str(project["slotEnvScript"] or "")
+    if "reviewContextScript" in project:
+        review_context_script = str(project["reviewContextScript"] or "")
 
     for role in ("planner", "reviewer"):
         role_tools[role].extend((project.get("roleTools") or {}).get(role, []))
@@ -224,6 +244,10 @@ def load_merged_config(
     harness_cfg = project.get("harness") or {}
     harness_repo = str(harness_cfg.get("repo") or DEFAULT_HARNESS_REPO)
     harness_ref = str(harness_cfg.get("ref") or DEFAULT_HARNESS_REF)
+
+    parallel_cfg = project.get("parallel") or {}
+    parallel_max_slots = max(1, int(parallel_cfg.get("maxSlots", 3)))
+    parallel_worktree_dir = str(parallel_cfg.get("worktreeDir") or "")
 
     return {
         "projectName": project.get("projectName") or project_root.name,
@@ -252,6 +276,14 @@ def load_merged_config(
         },
         "toolVars": tool_vars,
         "reviewPreflight": review_preflight,
+        "reviewPreflightWhenVerification": dedupe(review_preflight_verifications),
+        "reviewLockWhenVerification": dedupe(review_lock_verifications),
+        "slotEnvScript": slot_env_script,
+        "reviewContextScript": review_context_script,
+        "parallel": {
+            "maxSlots": parallel_max_slots,
+            "worktreeDir": parallel_worktree_dir,
+        },
         "qa": {
             "target": qa_target,
             "language": qa_language,
@@ -278,8 +310,11 @@ def verify_paths(cfg: dict[str, Any], role: str, task_file: str, paths: list[str
             if not match_glob(p, "planning/**"):
                 bad.append(p)
         elif role == "tester":
-            allowed = (p == questions) or (task_clean and p == task_clean) or any(
-                match_glob(p, pat) for pat in test_paths
+            allowed = (
+                (p == questions)
+                or match_glob(p, "planning/questions/**")
+                or (task_clean and p == task_clean)
+                or any(match_glob(p, pat) for pat in test_paths)
             )
             if not allowed:
                 bad.append(p)
@@ -287,7 +322,11 @@ def verify_paths(cfg: dict[str, Any], role: str, task_file: str, paths: list[str
             if any(match_glob(p, pat) for pat in executor_denied):
                 bad.append(p)
         elif role == "spec_editor":
-            allowed = (p == questions) or match_glob(p, "docs/spec/**")
+            allowed = (
+                (p == questions)
+                or match_glob(p, "planning/questions/**")
+                or match_glob(p, "docs/spec/**")
+            )
             if not allowed:
                 bad.append(p)
         else:
@@ -335,6 +374,12 @@ def cmd_shell_env(cfg: dict[str, Any]) -> None:
         "HARNESS_QA_TARGET": cfg["qa"]["target"],
         "HARNESS_QA_LANGUAGE": cfg["qa"]["language"],
         "HARNESS_REVIEW_PREFLIGHT": cfg["reviewPreflight"],
+        "HARNESS_REVIEW_PREFLIGHT_VERIFICATIONS": " ".join(cfg["reviewPreflightWhenVerification"]),
+        "HARNESS_REVIEW_LOCK_VERIFICATIONS": " ".join(cfg["reviewLockWhenVerification"]),
+        "HARNESS_SLOT_ENV_SCRIPT": cfg["slotEnvScript"],
+        "HARNESS_REVIEW_CONTEXT_SCRIPT": cfg["reviewContextScript"],
+        "HARNESS_MAX_SLOTS": str(cfg["parallel"]["maxSlots"]),
+        "HARNESS_WORKTREE_DIR": cfg["parallel"]["worktreeDir"],
         "HARNESS_TOKEN_BUDGET": str(cfg["tokenBudget"]),
         "HARNESS_STACK_RULES": " ".join(cfg["stackRules"]),
         "HARNESS_STACK_AUTOMATION": " ".join(cfg["stackAutomation"]),

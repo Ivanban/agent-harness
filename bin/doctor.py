@@ -15,6 +15,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+
 
 def load_config_module():
     mod_path = Path(__file__).resolve().parent / "harness-config.py"

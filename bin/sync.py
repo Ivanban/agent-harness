@@ -25,6 +25,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+sys.dont_write_bytecode = True
+
 
 def load_config_module():
     mod_path = Path(__file__).resolve().parent / "harness-config.py"
@@ -212,7 +214,7 @@ def render_opencode_executor(cfg: dict[str, Any], hc: Any) -> str:
     extra_deny = hc.dedupe(
         ["AGENTS.md", "CLAUDE.md"]
         + cfg["askPaths"]
-        + ["planning/run/**", "planning/tasks/done/**"]
+        + ["planning/run/**", "planning/tasks/done/**", "planning/plans/**", "planning/feedback/**"]
     )
     lines = [
         "---",
@@ -258,6 +260,7 @@ def render_opencode_tester(cfg: dict[str, Any]) -> str:
     allow_paths = list(cfg["testPaths"]) + [
         "planning/tasks/pending/**",
         "planning/QUESTIONS.md",
+        "planning/questions/**",
     ]
     lines = [
         "---",
