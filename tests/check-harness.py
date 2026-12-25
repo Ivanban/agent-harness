@@ -93,6 +93,10 @@ def test_syntax() -> None:
         "stacks/android-kotlin/templates/build.sh",
         "stacks/android-kotlin/templates/test.sh",
         "stacks/android-kotlin/templates/ui-test.sh",
+        "stacks/web-ts/scripts/lint-guards.sh",
+        "stacks/web-ts/templates/build.sh",
+        "stacks/web-ts/templates/test.sh",
+        "stacks/web-ts/templates/ui-test.sh",
     ):
         run(["sh", "-n", str(HARNESS_ROOT / rel)], cwd=HARNESS_ROOT)
     for py_file in sorted((HARNESS_ROOT / "bin").glob("*.py")):
@@ -383,6 +387,286 @@ def test_android_templates_and_guards() -> None:
         ], calls
 
     print("PASS: test_android_templates_and_guards")
+
+
+def test_web_ts_stack_pack() -> None:
+    stack_manifest = json.loads((HARNESS_ROOT / "stacks" / "web-ts" / "stack.json").read_text(encoding="utf-8"))
+    assert stack_manifest["schemaVersion"] == 1
+    assert stack_manifest["name"] == "web-ts"
+    assert stack_manifest["defaultProjectRules"] == "docs/web-rules.md"
+    assert stack_manifest["reviewPreflight"] == ""
+    assert "package.json" in stack_manifest["defaultProtectedPaths"]
+    assert "next.config.*" in stack_manifest["defaultAskPaths"]
+    assert "bun test *" in stack_manifest["defaultDeniedShellCommands"]
+    assert "context7" in stack_manifest["mcpServers"]
+    assert stack_manifest["skills"]["strategy"] == "external"
+    rec_skills = [s["name"] for s in stack_manifest["skills"]["recommended"]]
+    opt_skills = [s["name"] for s in stack_manifest["skills"]["optional"]]
+    assert rec_skills == ["web-design-guidelines", "vercel-composition-patterns"], rec_skills
+    assert opt_skills == ["react-best-practices"], opt_skills
+    assert [p["name"] for p in stack_manifest["prerequisites"]] == ["bun", "node"]
+    assert stack_manifest["toolVars"] == {"CONTEXT7_MCP": "mcp__context7"}
+    assert stack_manifest["roleTools"] == {
+        "planner": ["${CONTEXT7_MCP}"],
+        "reviewer": ["${CONTEXT7_MCP}"],
+    }
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        run(["git", "init", "-q", "-b", "main"], cwd=tmp)
+        run(["git", "config", "user.email", "test@example.com"], cwd=tmp)
+        run(["git", "config", "user.name", "Test"], cwd=tmp)
+
+        run(["sh", str(HARNESS_ROOT / "bin" / "init.sh"), "--stack", "web-ts", "--name", "WebApp"], cwd=tmp)
+
+        # Active stack vendoring: web-ts only, never ios-swift or android-kotlin
+        assert (tmp / ".harness" / "stacks" / "web-ts" / "stack.json").is_file()
+        assert not (tmp / ".harness" / "stacks" / "ios-swift").exists()
+        assert not (tmp / ".harness" / "stacks" / "android-kotlin").exists()
+        assert (tmp / "docs" / "web-rules.md").is_file()
+        for script_name in ("build.sh", "test.sh", "ui-test.sh"):
+            script_path = tmp / "scripts" / script_name
+            assert script_path.is_file(), script_name
+            assert os.access(script_path, os.X_OK), script_name
+
+        run(["python3", str(tmp / ".harness" / "bin" / "sync.py"), "--check"], cwd=tmp)
+
+        # Context size budget stays comfortably under 4,000 tokens (including a realistic project docs/web-rules.md)
+        (tmp / "docs" / "web-rules.md").write_text(
+            "# WebApp web rules\n\n" + ("- Concise project rule line.\n" * 60),
+            encoding="utf-8",
+        )
+        (tmp / "scripts" / "build.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (tmp / "scripts" / "test.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (tmp / "scripts" / "build.sh").chmod(0o755)
+        (tmp / "scripts" / "test.sh").chmod(0o755)
+        chk = run(["scripts/check.sh"], cwd=tmp).stdout
+        assert "ok: AGENTS.md CLAUDE.md" in chk and "of 4000 tokens" in chk, chk
+        assert "warning: AGENTS.md" not in chk, chk
+
+        # Context7 MCP configured cleanly
+        mcp_doc = json.loads((tmp / ".mcp.json").read_text(encoding="utf-8"))
+        assert "context7" in mcp_doc["mcpServers"], mcp_doc
+        oc_doc = json.loads((tmp / "opencode.json").read_text(encoding="utf-8"))
+        assert "context7" in oc_doc["mcp"]["servers"], oc_doc
+
+        # Default and overridden toolVars expansion
+        env = dict(os.environ, HARNESS_PROJECT_ROOT=str(tmp))
+        env.pop("CONTEXT7_MCP", None)
+        cfg_bin = tmp / ".harness" / "bin" / "harness-config.py"
+        out_default = run(["python3", str(cfg_bin), "shell-env"], cwd=tmp, env=env).stdout
+        assert "mcp__context7" in out_default, out_default
+        assert "HARNESS_REVIEW_PREFLIGHT=''" in out_default, out_default
+
+        env["CONTEXT7_MCP"] = "mcp__custom_ctx7"
+        out_override = run(["python3", str(cfg_bin), "shell-env"], cwd=tmp, env=env).stdout
+        assert "mcp__custom_ctx7" in out_override, out_override
+
+        # Role path boundaries on Next.js / TypeScript web paths
+        ok_exec = run(
+            ["python3", str(cfg_bin), "verify-paths", "executor"],
+            cwd=tmp,
+            env=env,
+            input_text="src/app/page.tsx\nsrc/lib/format.ts\nsrc/components/Card.tsx\n",
+            check=False,
+        )
+        assert ok_exec.returncode == 0, ok_exec.stdout + ok_exec.stderr
+
+        bad_exec = run(
+            ["python3", str(cfg_bin), "verify-paths", "executor"],
+            cwd=tmp,
+            env=env,
+            input_text="package.json\nbun.lock\ntsconfig.json\nnext.config.ts\neslint.config.mjs\ncomponents.json\n",
+            check=False,
+        )
+        assert bad_exec.returncode == 1
+        for p in ("package.json", "bun.lock", "tsconfig.json", "next.config.ts", "eslint.config.mjs", "components.json"):
+            assert p in bad_exec.stdout, bad_exec.stdout
+
+        ok_tester = run(
+            ["python3", str(cfg_bin), "verify-paths", "tester", "planning/tasks/pending/002-tests.md"],
+            cwd=tmp,
+            env=env,
+            input_text="src/lib/__tests__/format.test.ts\nsrc/lib/slug.test.ts\nsrc/components/Card.test.tsx\n",
+            check=False,
+        )
+        assert ok_tester.returncode == 0, ok_tester.stdout + ok_tester.stderr
+
+        bad_tester = run(
+            ["python3", str(cfg_bin), "verify-paths", "tester", "planning/tasks/pending/002-tests.md"],
+            cwd=tmp,
+            env=env,
+            input_text="src/app/page.tsx\n",
+            check=False,
+        )
+        assert bad_tester.returncode == 1 and "src/app/page.tsx" in bad_tester.stdout
+
+        # doctor.py checks bun, node & optional ui-test.sh and leaks zero iOS/Android tools
+        doc = run(["python3", str(tmp / ".harness" / "bin" / "doctor.py")], cwd=tmp, check=False)
+        combined = (doc.stdout + doc.stderr).lower()
+        assert "scripts/ui-test.sh" in combined, combined
+        assert "bun" in combined and "node" in combined, combined
+        for forbidden in ("xcodebuild", "swiftlint", "sosumi", "gradlew", "robolectric"):
+            assert forbidden not in combined, f"doctor.py leaked '{forbidden}' in web-ts project:\n{combined}"
+
+    print("PASS: test_web_ts_stack_pack")
+
+
+def test_web_ts_templates_and_guards() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        fake_bun_bin = tmp / ".bun" / "bin"
+        fake_bun_bin.mkdir(parents=True)
+        proj = tmp / "proj"
+        (proj / "scripts").mkdir(parents=True)
+        (proj / "src" / "app" / "items" / "[id]").mkdir(parents=True)
+        (proj / "src" / "components").mkdir(parents=True)
+        (proj / "src" / "lib" / "__tests__").mkdir(parents=True)
+        (proj / "src" / "ingest").mkdir(parents=True)
+        (proj / ".harness").symlink_to(HARNESS_ROOT)
+
+        run(["git", "init", "-q", "-b", "main"], cwd=proj)
+        run(["git", "config", "user.email", "test@example.com"], cwd=proj)
+        run(["git", "config", "user.name", "Test"], cwd=proj)
+
+        for name in ("build.sh", "test.sh", "ui-test.sh"):
+            dst = proj / "scripts" / name
+            shutil.copy2(HARNESS_ROOT / "stacks" / "web-ts" / "templates" / name, dst)
+            dst.chmod(0o755)
+
+        bun_log = tmp / "bun.log"
+        mock_bun = fake_bun_bin / "bun"
+        mock_bun.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            "if sys.argv[1:] == ['--version']:\n"
+            "    print('1.2.0')\n"
+            "    raise SystemExit(0)\n"
+            f"with open({str(bun_log)!r}, 'a') as f:\n"
+            "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n",
+            encoding="utf-8",
+        )
+        mock_bun.chmod(0o755)
+
+        # Place mock bun solely in $HOME/.bun/bin so templates are verified to add it to PATH.
+        env = dict(os.environ, HOME=str(tmp))
+
+        # Clean production files (including Next.js [id] dynamic route, NEXT_PUBLIC_ env, CLI console.log in src/ingest/)
+        page_tsx = proj / "src" / "app" / "items" / "[id]" / "page.tsx"
+        page_tsx.write_text("export default function ItemPage() { return <main>Item</main>; }\n", encoding="utf-8")
+        card_tsx = proj / "src" / "components" / "Card.tsx"
+        card_tsx.write_text(
+            "export const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? '';\n"
+            "export function Card() { return <section>{apiUrl}</section>; }\n",
+            encoding="utf-8",
+        )
+        ingest_ts = proj / "src" / "ingest" / "run.ts"
+        ingest_ts.write_text("console.log('ingested 42 records');\n", encoding="utf-8")
+
+        # Suppressions and debug logs in test files must be ignored by lint-guards.sh
+        (proj / "src" / "lib" / "__tests__" / "helper.ts").write_text(
+            "// eslint-disable-next-line\n// @ts-ignore\n// @ts-nocheck\nconst h = 'dangerouslySetInnerHTML';\n",
+            encoding="utf-8",
+        )
+        (proj / "src" / "components" / "Card.test.tsx").write_text(
+            "// eslint-disable\nconsole.log(process.env.SECRET_KEY);\n",
+            encoding="utf-8",
+        )
+        (proj / "src" / "components" / "Card.spec.tsx").write_text(
+            "// @ts-ignore\nconsole.log(process.env.DATABASE_URL);\n",
+            encoding="utf-8",
+        )
+
+        build_out = run(["scripts/build.sh"], cwd=proj, env=env).stdout
+        assert "ok: build succeeded" in build_out, build_out
+
+        # lint-guards catches eslint-disable, @ts-ignore, @ts-nocheck, dangerouslySetInnerHTML,
+        # console.log( in src/app/ and src/components/, and non-NEXT_PUBLIC_ process.env. in src/components/
+        page_tsx.write_text(
+            "// eslint-disable-next-line\n"
+            "// @ts-ignore\n"
+            "console.log('debug');\n",
+            encoding="utf-8",
+        )
+        card_tsx.write_text(
+            "// @ts-nocheck\n"
+            "const bad = { dangerouslySetInnerHTML: { __html: '<b/>' } };\n"
+            "console.log('card');\n"
+            "const okAndBad = process.env.NEXT_PUBLIC_URL ?? process.env.DATABASE_URL;\n",
+            encoding="utf-8",
+        )
+        bad_build = run(["scripts/build.sh"], cwd=proj, env=env, check=False)
+        assert bad_build.returncode != 0
+        for expected in (
+            "eslint-disable",
+            "@ts-ignore",
+            "dangerouslySetInnerHTML",
+            "console.log()",
+            "NEXT_PUBLIC_",
+        ):
+            assert expected in bad_build.stdout, bad_build.stdout
+        assert "src/app/items/[id]/page.tsx:1: error:" in bad_build.stdout, bad_build.stdout
+        assert "src/app/items/[id]/page.tsx:3: error:" in bad_build.stdout, bad_build.stdout
+        assert "src/components/Card.tsx:4: error:" in bad_build.stdout, bad_build.stdout
+
+        # Restore clean files
+        page_tsx.write_text("export default function ItemPage() { return <main>Item</main>; }\n", encoding="utf-8")
+        card_tsx.write_text(
+            "export const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? '';\n"
+            "export function Card() { return <section>{apiUrl}</section>; }\n",
+            encoding="utf-8",
+        )
+        bun_log.unlink()
+
+        # test.sh modes
+        run(["scripts/test.sh"], cwd=proj, env=env)
+        run(["scripts/test.sh", "--build-only"], cwd=proj, env=env)
+
+        # ui-test.sh exits 0 cleanly when no Playwright config exists yet
+        skip_no_pw = run(["scripts/ui-test.sh"], cwd=proj, env=env).stdout
+        assert "Skipping UI tests" in skip_no_pw, skip_no_pw
+
+        # Add Playwright config + spec and test --build-only, --only, --changed, and full run
+        (proj / "playwright.config.ts").write_text("export default { testDir: './e2e' };\n", encoding="utf-8")
+        (proj / "e2e").mkdir()
+        (proj / "e2e" / "home.spec.ts").write_text("export {};\n", encoding="utf-8")
+        (proj / "src" / "lib" / "math.ts").write_text("export const add = (a: number, b: number) => a + b;\n", encoding="utf-8")
+        run(["git", "add", "-A"], cwd=proj)
+        run(["git", "commit", "-q", "-m", "Initial web app"], cwd=proj)
+        base_sha = run(["git", "rev-parse", "HEAD"], cwd=proj).stdout.strip()
+
+        # Non-UI change skips under --changed
+        (proj / "src" / "lib" / "math.ts").write_text("export const add = (a: number, b: number) => a + b + 0;\n", encoding="utf-8")
+        run(["git", "add", "src/lib/math.ts"], cwd=proj)
+        run(["git", "commit", "-q", "-m", "Pure lib tweak"], cwd=proj)
+        skip_changed = run(["scripts/ui-test.sh", "--changed", base_sha], cwd=proj, env=env).stdout
+        assert "Skipping UI tests" in skip_changed, skip_changed
+
+        # UI change triggers Playwright under --changed
+        card_tsx.write_text(
+            "export const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? '';\n"
+            "export function Card() { return <article>{apiUrl}</article>; }\n",
+            encoding="utf-8",
+        )
+        run(["git", "add", "src/components/Card.tsx"], cwd=proj)
+        run(["git", "commit", "-q", "-m", "Update Card UI"], cwd=proj)
+
+        run(["scripts/ui-test.sh", "--changed", base_sha], cwd=proj, env=env)
+        run(["scripts/ui-test.sh", "--build-only"], cwd=proj, env=env)
+        run(["scripts/ui-test.sh", "--only", "Home,Search"], cwd=proj, env=env)
+        run(["scripts/ui-test.sh"], cwd=proj, env=env)
+
+        calls = [json.loads(line) for line in bun_log.read_text(encoding="utf-8").splitlines()]
+        assert calls == [
+            ["test"],
+            ["run", "typecheck"],
+            ["x", "playwright", "test"],
+            ["run", "typecheck"],
+            ["x", "playwright", "test", "Home", "Search"],
+            ["x", "playwright", "test"],
+        ], calls
+
+    print("PASS: test_web_ts_templates_and_guards")
 
 
 def test_multi_stack_preflight_chaining() -> None:
@@ -1837,6 +2121,8 @@ def main() -> int:
     test_ios_stack_pack()
     test_android_stack_pack()
     test_android_templates_and_guards()
+    test_web_ts_stack_pack()
+    test_web_ts_templates_and_guards()
     test_multi_stack_preflight_chaining()
     test_arbiter_py_unit()
     test_vendored_update_lifecycle()

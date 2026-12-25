@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "name": "web-ts",
+  "description": "TypeScript web stack (Next.js App Router, React, Tailwind CSS, Bun)",
+  "defaultProjectRules": "docs/web-rules.md",
+  "defaultProtectedPaths": [
+    "package.json",
+    "bun.lock",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "tsconfig.json",
+    "eslint.config.*",
+    "next.config.*",
+    "postcss.config.*",
+    "components.json"
+  ],
+  "defaultAskPaths": [
+    "package.json",
+    "next.config.*"
+  ],
+  "defaultDeniedShellCommands": [
+    "bun test *",
+    "npm test *",
+    "pnpm test *",
+    "npx tsc *",
+    "npx eslint *",
+    "npx vitest *",
+    "npx playwright *"
+  ],
+  "reviewPreflight": "",
+  "mcpServers": {
+    "context7": {
+      "recommended": true,
+      "purpose": "Up-to-date Next.js, React, Tailwind CSS, Base UI, Zod, and Postgres docs for verifying recent APIs",
+      "claude": {
+        "type": "http",
+        "url": "https://mcp.context7.com/mcp"
+      },
+      "opencode": {
+        "type": "remote",
+        "url": "https://mcp.context7.com/mcp"
+      },
+      "claudeToolPrefix": "mcp__context7",
+      "roles": ["planner", "executor", "reviewer"]
+    }
+  },
+  "agentPlugins": [],
+  "skills": {
+    "strategy": "external",
+    "recommended": [
+      {
+        "name": "web-design-guidelines",
+        "when": "Reviewing or auditing UI, accessibility, and UX"
+      },
+      {
+        "name": "vercel-composition-patterns",
+        "when": "Designing reusable or compound React components"
+      }
+    ],
+    "optional": [
+      {
+        "name": "react-best-practices",
+        "when": "Optimizing rendering, data fetching, or bundle size"
+      }
+    ]
+  },
+  "prerequisites": [
+    {
+      "name": "bun",
+      "check": "PATH=\"$HOME/.bun/bin:$PATH\" command -v bun",
+      "install": "Install Bun (https://bun.sh — e.g. curl -fsSL https://bun.sh/install | bash)"
+    },
+    {
+      "name": "node",
+      "check": "command -v node",
+      "install": "Install Node.js LTS (https://nodejs.org/ or brew install node)"
+    }
+  ],
+  "toolVars": {
+    "CONTEXT7_MCP": "mcp__context7"
+  },
+  "roleTools": {
+    "planner": [
+      "${CONTEXT7_MCP}"
+    ],
+    "reviewer": [
+      "${CONTEXT7_MCP}"
+    ]
+  }
+}

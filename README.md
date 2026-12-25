@@ -111,13 +111,20 @@ agent-harness/
     │   ├── swiftlint-base.yml # Reusable SwiftLint base configuration
     │   ├── scripts/           # Reusable swiftlint.sh and Xcode update-skills.sh
     │   └── templates/         # Starter harness.json, build.sh, test.sh
-    └── android-kotlin/        # Reusable Android / Kotlin / Jetpack Compose stack pack
-        ├── stack.json         # Recommended MCPs (Context7), Gradle/manifest protections, CLI prereqs, role tools
-        ├── SETUP.md           # Step-by-step developer onboarding for Android
-        ├── rules.md           # Reusable Kotlin & Jetpack Compose rules (KC1–KC10)
-        ├── automation.md      # Android Planner / Tester / Reviewer addendum (Robolectric UI tests, @Ignore)
-        ├── detekt-base.yml    # Reusable Detekt base configuration
-        ├── scripts/           # Reusable lint-guards.sh (bans lint suppressions & GlobalScope)
+    ├── android-kotlin/        # Reusable Android / Kotlin / Jetpack Compose stack pack
+    │   ├── stack.json         # Recommended MCPs (Context7), Gradle/manifest protections, CLI prereqs, role tools
+    │   ├── SETUP.md           # Step-by-step developer onboarding for Android
+    │   ├── rules.md           # Reusable Kotlin & Jetpack Compose rules (KC1–KC10)
+    │   ├── automation.md      # Android Planner / Tester / Reviewer addendum (Robolectric UI tests, @Ignore)
+    │   ├── detekt-base.yml    # Reusable Detekt base configuration
+    │   ├── scripts/           # Reusable lint-guards.sh (bans lint suppressions & GlobalScope)
+    │   └── templates/         # Starter harness.json, build.sh, test.sh, ui-test.sh
+    └── web-ts/                # Reusable TypeScript web stack pack (Next.js App Router, React, Tailwind, Bun)
+        ├── stack.json         # Recommended MCPs (Context7), config/lockfile protections, Bun/Node prereqs, role tools
+        ├── SETUP.md           # Step-by-step developer onboarding for Web TypeScript
+        ├── rules.md           # Reusable TypeScript, Next.js & React rules (WT1–WT10)
+        ├── automation.md      # Web Planner / Tester / Reviewer addendum (Playwright E2E, test.failing)
+        ├── scripts/           # Reusable lint-guards.sh (bans lint/TS suppressions, XSS, stray logs, server env leaks)
         └── templates/         # Starter harness.json, build.sh, test.sh, ui-test.sh
 ```
 
@@ -152,9 +159,10 @@ Keep one local clone of `agent-harness` (for example `~/dev/agent-harness`), the
 ```sh
 # Vendors .harness/ (active stacks only) and scaffolds project files
 ~/dev/agent-harness/bin/init.sh --stack none
-# Or for an iOS or Android project:
+# Or for an iOS, Android, or Web TypeScript project:
 ~/dev/agent-harness/bin/init.sh --stack ios-swift
 ~/dev/agent-harness/bin/init.sh --stack android-kotlin
+~/dev/agent-harness/bin/init.sh --stack web-ts
 ```
 
 Then configure the four project-owned pieces:
@@ -317,7 +325,7 @@ Every consuming project has a single `harness.json` at repo root. All fields are
 
 ## Adding a new technology stack
 
-See [`stacks/README.md`](stacks/README.md) for the full `stack.json` schema, skill strategies (`bundled`, `script`, `external`), and concrete recipes for Web TypeScript, Backend (Go/Python/Node), and Android Kotlin.
+See [`stacks/README.md`](stacks/README.md) for the full `stack.json` schema, skill strategies (`bundled`, `script`, `external`), the included `ios-swift`, `android-kotlin`, and `web-ts` packs, and recipes for Backend (Go/Python/Node) and other stacks.
 
 ---
 

@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "projectName": "__PROJECT_NAME__",
+  "harness": {
+    "repo": "https://github.com/Ivanban/agent-harness.git",
+    "ref": "main"
+  },
+  "stacks": ["web-ts"],
+  "projectRules": ["docs/web-rules.md"],
+  "sourcePaths": [
+    "src/**"
+  ],
+  "testPaths": [
+    "src/**/__tests__/**",
+    "src/**/*.test.ts",
+    "src/**/*.test.tsx"
+  ],
+  "protectedPaths": [],
+  "askPaths": [],
+  "skills": [],
+  "qa": {
+    "target": "Chrome (desktop & mobile)",
+    "language": "English"
+  }
+}
