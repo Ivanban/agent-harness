@@ -1653,6 +1653,183 @@ def test_pluggable_runners_and_signoff() -> None:
     print("PASS: test_pluggable_runners_and_signoff")
 
 
+def test_non_destructive_adoption() -> None:
+    """Verifies non-destructive adoption of an already-running project:
+    1. Pre-existing custom AGENTS.md & non-trivial CLAUDE.md migrated to docs/project-rules.md
+       (or backed up to *.pre-harness.bak when docs/project-rules.md already exists).
+    2. .claude/skills/ with symlinks to .agents/skills/ + real unmigrated skills is migrated
+       safely into .agents/skills/ and replaced with symlink -> ../.agents/skills; skills are
+       auto-registered in harness.json and recognized by doctor.py.
+    3. .claude/skills/ with real skills when .agents/skills/ does not exist yet is moved intact.
+    4. Conflict case: differing real .claude/skills/skill-a vs .agents/skills/skill-a fails
+       safely without deleting either copy.
+    5. Pre-existing .mcp.json, .claude/settings.json, and opencode.json are backed up to
+       *.pre-harness.bak on first-time adoption.
+    6. Re-running init.sh and scripts/check.sh is idempotent with zero drift and no spurious backups.
+    """
+    core_agents = (HARNESS_ROOT / "core" / "AGENTS.md").read_text(encoding="utf-8")
+    core_claude = (HARNESS_ROOT / "core" / "CLAUDE.md").read_text(encoding="utf-8")
+
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+
+        # --- Case 1, 2, 4, 5: Full adoption of an existing project ---
+        proj = tmp / "existing-app"
+        proj.mkdir()
+        run(["git", "init", "-q", "-b", "main"], cwd=proj)
+        run(["git", "config", "user.email", "test@example.com"], cwd=proj)
+        run(["git", "config", "user.name", "Test"], cwd=proj)
+
+        custom_agents = "# Existing App Instructions\n\nAlways use strict mode and check API schemas.\n"
+        custom_claude = "# Claude Notes\n\nPrefer concise diffs in this repo.\n"
+        (proj / "AGENTS.md").write_text(custom_agents, encoding="utf-8")
+        (proj / "CLAUDE.md").write_text(custom_claude, encoding="utf-8")
+
+        # Existing skills: skill-a in .agents/skills + symlink in .claude/skills; real skill-b only in .claude/skills
+        (proj / ".agents" / "skills" / "skill-a").mkdir(parents=True)
+        (proj / ".agents" / "skills" / "skill-a" / "SKILL.md").write_text("# Skill A\nBody A\n", encoding="utf-8")
+        (proj / ".claude" / "skills" / "skill-b").mkdir(parents=True)
+        (proj / ".claude" / "skills" / "skill-b" / "SKILL.md").write_text("# Skill B\nBody B\n", encoding="utf-8")
+        (proj / ".claude" / "skills" / "skill-b" / "extra.txt").write_text("extra asset\n", encoding="utf-8")
+        (proj / ".claude" / "skills" / "skill-a").symlink_to("../../.agents/skills/skill-a")
+
+        # Pre-existing agent configs
+        orig_claude_settings = json.dumps({"permissions": {"allow": ["Read(*)"]}}, indent=2) + "\n"
+        orig_mcp_json = json.dumps({"mcpServers": {"custom-db": {"command": "db-mcp"}}}, indent=2) + "\n"
+        orig_opencode_json = json.dumps({"customFlag": True}, indent=2) + "\n"
+        (proj / ".claude" / "settings.json").write_text(orig_claude_settings, encoding="utf-8")
+        (proj / ".mcp.json").write_text(orig_mcp_json, encoding="utf-8")
+        (proj / "opencode.json").write_text(orig_opencode_json, encoding="utf-8")
+
+        init_out = run(
+            ["sh", str(HARNESS_ROOT / "bin" / "init.sh"), "--stack", "none", "--name", "ExistingApp"],
+            cwd=proj,
+        ).stdout
+
+        # 1. Custom AGENTS.md & CLAUDE.md preserved in docs/project-rules.md; root files synced to core
+        rules_file = proj / "docs" / "project-rules.md"
+        assert rules_file.is_file()
+        rules_txt = rules_file.read_text(encoding="utf-8")
+        assert "Always use strict mode and check API schemas." in rules_txt, rules_txt
+        assert "Prefer concise diffs in this repo." in rules_txt, rules_txt
+        assert "Read alongside `AGENTS.md`" in rules_txt, rules_txt
+        assert (proj / "AGENTS.md").read_text(encoding="utf-8") == core_agents
+        assert (proj / "CLAUDE.md").read_text(encoding="utf-8") == core_claude
+        assert "migrate: AGENTS.md -> docs/project-rules.md" in init_out, init_out
+        assert "migrate: CLAUDE.md -> docs/project-rules.md" in init_out, init_out
+
+        # 2. Skills migrated non-destructively and registered in harness.json
+        claude_skills = proj / ".claude" / "skills"
+        assert claude_skills.is_symlink() and os.readlink(claude_skills) == "../.agents/skills"
+        assert (proj / ".agents" / "skills" / "skill-a" / "SKILL.md").read_text(encoding="utf-8") == "# Skill A\nBody A\n"
+        assert (proj / ".agents" / "skills" / "skill-b" / "SKILL.md").read_text(encoding="utf-8") == "# Skill B\nBody B\n"
+        assert (proj / ".agents" / "skills" / "skill-b" / "extra.txt").read_text(encoding="utf-8") == "extra asset\n"
+        assert "migrate: .claude/skills/skill-b -> .agents/skills/skill-b" in init_out, init_out
+
+        manifest = json.loads((proj / "harness.json").read_text(encoding="utf-8"))
+        assert "docs/project-rules.md" in manifest["projectRules"], manifest
+        assert manifest["skills"] == ["skill-a", "skill-b"], manifest
+
+        doc_out = run(["python3", str(proj / ".harness" / "bin" / "doctor.py")], cwd=proj, check=False).stdout
+        assert "ok: skill-a" in doc_out and "ok: skill-b" in doc_out, doc_out
+
+        # 4. Pre-existing agent configs backed up to .pre-harness.bak before sync
+        assert (proj / ".claude" / "settings.json.pre-harness.bak").read_text(encoding="utf-8") == orig_claude_settings
+        assert (proj / ".mcp.json.pre-harness.bak").read_text(encoding="utf-8") == orig_mcp_json
+        assert (proj / "opencode.json.pre-harness.bak").read_text(encoding="utf-8") == orig_opencode_json
+        assert "backup: .claude/settings.json -> .claude/settings.json.pre-harness.bak" in init_out, init_out
+        assert "backup: .mcp.json -> .mcp.json.pre-harness.bak" in init_out, init_out
+        assert "backup: opencode.json -> opencode.json.pre-harness.bak" in init_out, init_out
+        assert ".pre-harness.bak" in init_out, init_out
+
+        # 5. Idempotency: remove backups after "merging", re-run init.sh + scripts/check.sh -> zero drift, no new backups
+        for bak in (
+            proj / ".claude" / "settings.json.pre-harness.bak",
+            proj / ".mcp.json.pre-harness.bak",
+            proj / "opencode.json.pre-harness.bak",
+        ):
+            bak.unlink()
+
+        rerun_out = run(
+            ["sh", str(HARNESS_ROOT / "bin" / "init.sh"), "--stack", "none", "--name", "ExistingApp"],
+            cwd=proj,
+        ).stdout
+        assert "backup:" not in rerun_out, rerun_out
+        assert "migrate:" not in rerun_out, rerun_out
+        assert not list(proj.rglob("*.pre-harness.bak")), list(proj.rglob("*.pre-harness.bak"))
+
+        (proj / "scripts" / "build.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (proj / "scripts" / "test.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (proj / "scripts" / "build.sh").chmod(0o755)
+        (proj / "scripts" / "test.sh").chmod(0o755)
+        chk_out = run(["scripts/check.sh"], cwd=proj).stdout
+        assert "ok: harness-managed files are in sync" in chk_out, chk_out
+
+        # --- Case 1b: Pre-existing docs/project-rules.md + custom AGENTS.md -> backup instead of discarding ---
+        proj_existing_rules = tmp / "existing-rules-app"
+        proj_existing_rules.mkdir()
+        run(["git", "init", "-q", "-b", "main"], cwd=proj_existing_rules)
+        (proj_existing_rules / "docs").mkdir(parents=True)
+        orig_rules = "# Handcrafted Rules\n\nKeep these intact.\n"
+        (proj_existing_rules / "docs" / "project-rules.md").write_text(orig_rules, encoding="utf-8")
+        (proj_existing_rules / "AGENTS.md").write_text("# Legacy Agents\nLegacy rule.\n", encoding="utf-8")
+        (proj_existing_rules / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
+
+        out_existing = run(
+            ["sh", str(HARNESS_ROOT / "bin" / "init.sh"), "--stack", "none", "--name", "ExistingRules"],
+            cwd=proj_existing_rules,
+        ).stdout
+        assert (proj_existing_rules / "docs" / "project-rules.md").read_text(encoding="utf-8") == orig_rules
+        assert (proj_existing_rules / "AGENTS.md.pre-harness.bak").read_text(encoding="utf-8") == "# Legacy Agents\nLegacy rule.\n"
+        assert not (proj_existing_rules / "CLAUDE.md.pre-harness.bak").exists()
+        assert "backup: AGENTS.md -> AGENTS.md.pre-harness.bak" in out_existing, out_existing
+        assert (proj_existing_rules / "AGENTS.md").read_text(encoding="utf-8") == core_agents
+
+        # --- Case 2b: .claude/skills exists with real skills while .agents/skills does not exist yet ---
+        proj_claude_only = tmp / "claude-skills-only"
+        proj_claude_only.mkdir()
+        run(["git", "init", "-q", "-b", "main"], cwd=proj_claude_only)
+        (proj_claude_only / ".claude" / "skills" / "solo-skill").mkdir(parents=True)
+        (proj_claude_only / ".claude" / "skills" / "solo-skill" / "SKILL.md").write_text("# Solo\n", encoding="utf-8")
+
+        out_solo = run(
+            ["sh", str(HARNESS_ROOT / "bin" / "init.sh"), "--stack", "none", "--name", "SoloSkills"],
+            cwd=proj_claude_only,
+        ).stdout
+        assert (proj_claude_only / ".claude" / "skills").is_symlink()
+        assert os.readlink(proj_claude_only / ".claude" / "skills") == "../.agents/skills"
+        assert (proj_claude_only / ".agents" / "skills" / "solo-skill" / "SKILL.md").read_text(encoding="utf-8") == "# Solo\n"
+        solo_manifest = json.loads((proj_claude_only / "harness.json").read_text(encoding="utf-8"))
+        assert solo_manifest["skills"] == ["solo-skill"], solo_manifest
+        assert "migrate: .claude/skills -> .agents/skills" in out_solo, out_solo
+
+        # --- Case 3: Conflict between differing real .claude/skills/skill-a and .agents/skills/skill-a ---
+        proj_conflict = tmp / "conflict-app"
+        proj_conflict.mkdir()
+        run(["git", "init", "-q", "-b", "main"], cwd=proj_conflict)
+        (proj_conflict / ".agents" / "skills" / "skill-a").mkdir(parents=True)
+        (proj_conflict / ".agents" / "skills" / "skill-a" / "SKILL.md").write_text("# Skill A (agents version)\n", encoding="utf-8")
+        (proj_conflict / ".claude" / "skills" / "skill-a").mkdir(parents=True)
+        (proj_conflict / ".claude" / "skills" / "skill-a" / "SKILL.md").write_text("# Skill A (claude version)\n", encoding="utf-8")
+        (proj_conflict / ".claude" / "skills" / "skill-c").mkdir(parents=True)
+        (proj_conflict / ".claude" / "skills" / "skill-c" / "SKILL.md").write_text("# Skill C\n", encoding="utf-8")
+
+        conflict_res = run(
+            ["sh", str(HARNESS_ROOT / "bin" / "init.sh"), "--stack", "none", "--name", "ConflictApp"],
+            cwd=proj_conflict,
+            check=False,
+        )
+        assert conflict_res.returncode != 0, "Expected conflict to fail safely"
+        assert "skill-a" in conflict_res.stderr and "differs from" in conflict_res.stderr, conflict_res.stderr
+        # Neither copy was deleted or overwritten, and .claude/skills remains an untouched real directory
+        assert not (proj_conflict / ".claude" / "skills").is_symlink()
+        assert (proj_conflict / ".agents" / "skills" / "skill-a" / "SKILL.md").read_text(encoding="utf-8") == "# Skill A (agents version)\n"
+        assert (proj_conflict / ".claude" / "skills" / "skill-a" / "SKILL.md").read_text(encoding="utf-8") == "# Skill A (claude version)\n"
+        assert (proj_conflict / ".claude" / "skills" / "skill-c" / "SKILL.md").read_text(encoding="utf-8") == "# Skill C\n"
+
+    print("PASS: test_non_destructive_adoption")
+
+
 def main() -> int:
     test_core_is_stack_agnostic()
     test_syntax()
@@ -1663,6 +1840,7 @@ def main() -> int:
     test_multi_stack_preflight_chaining()
     test_arbiter_py_unit()
     test_vendored_update_lifecycle()
+    test_non_destructive_adoption()
     test_run_plan_end_to_end()
     test_ui_test_suite_scoping()
     test_review_scoped_ui_tests()

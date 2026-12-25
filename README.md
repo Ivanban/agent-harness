@@ -176,10 +176,15 @@ scripts/check.sh
 
 ### Option B: Project already in progress
 
-`init.sh` is **non-destructive**: it never overwrites existing `harness.json`, `scripts/build.sh`, `scripts/test.sh`, `scripts/automation.env`, `planning/QUESTIONS.md`, or `docs/*-rules.md`.
+`init.sh` and `sync.py` are **strictly non-destructive** — existing project instructions, skills, and agent configs are preserved automatically:
+
+- **Project-owned files kept intact:** never overwrites existing `harness.json`, `scripts/build.sh`, `scripts/test.sh`, `scripts/automation.env`, `planning/QUESTIONS.md`, or `docs/*-rules.md`.
+- **Automatic `AGENTS.md` / `CLAUDE.md` migration:** if your repo already has a custom `AGENTS.md` or non-trivial `CLAUDE.md`, `init.sh` migrates its content into `docs/project-rules.md` (or the stack's `defaultProjectRules`) and registers it in `harness.json` before `sync.py` writes the harness-managed root `AGENTS.md` and `CLAUDE.md`. If `docs/project-rules.md` already exists, the pre-existing `AGENTS.md`/`CLAUDE.md` is backed up to `*.pre-harness.bak` instead of being discarded.
+- **Non-destructive `.claude/skills` migration:** when `.claude/skills` is a real directory, `sync.py` removes redundant symlinks pointing into `.agents/skills/`, migrates any real skills from `.claude/skills/<name>` into `.agents/skills/<name>` (or moves `.claude/skills` to `.agents/skills` if `.agents/skills` does not exist yet), and aborts safely without deleting either copy if a differing real skill exists in both directories. Only after all children are safely accounted for is `.claude/skills` replaced with the symlink `../.agents/skills`. `init.sh` also auto-registers discovered skills in `harness.json` so `doctor.py` recognizes them immediately.
+- **Pre-existing agent config backups:** on first-time adoption (when `.harness/` does not exist yet), any pre-existing `.claude/settings.json`, `.mcp.json`, or `opencode.json` is backed up to `<file>.pre-harness.bak` before `sync.py` writes the harness-managed versions.
 
 1. From your project root, run `~/dev/agent-harness/bin/init.sh --stack <stack|none>`.
-2. If your repo already has an `AGENTS.md` or `CLAUDE.md` with project-specific instructions, move those project-specific bullets into `docs/project-rules.md` before running `sync.py` (which manages the universal `AGENTS.md` and `CLAUDE.md`).
+2. Review the migrated instructions in `docs/project-rules.md` (and merge any `.pre-harness.bak` config or instruction backups into `harness.json` / `docs/project-rules.md`, then re-run `python3 .harness/bin/sync.py` and delete the `.pre-harness.bak` files).
 3. Merge your existing build/lint/test commands into `scripts/build.sh` and `scripts/test.sh`.
 4. Run `scripts/update-harness.sh`, `python3 .harness/bin/doctor.py`, and `scripts/check.sh`.
 5. You do **not** need to write specs for legacy code upfront — add specs under `docs/spec/` incrementally for new features or refactors.

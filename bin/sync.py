@@ -397,24 +397,142 @@ def sync_bundled_skills(
                 sync_file(dst_file, content, False, check_only, drifted, project_root)
 
 
-def ensure_claude_skills_symlink(project_root: Path, check_only: bool, drifted: list[str]) -> None:
+def _symlink_points_into(link_path: Path, target_dir: Path) -> bool:
+    try:
+        raw_target = os.readlink(link_path)
+        resolved_dir = target_dir.resolve()
+        lex = Path(os.path.normpath(os.path.join(str(link_path.parent.resolve()), raw_target)))
+        lex_parent_resolved = lex.parent.resolve() / lex.name
+        if lex_parent_resolved == resolved_dir or resolved_dir in lex_parent_resolved.parents:
+            return True
+        resolved_target = (link_path.parent / raw_target).resolve()
+        return resolved_target == resolved_dir or resolved_dir in resolved_target.parents
+    except OSError:
+        return False
+
+
+def _paths_identical(a: Path, b: Path) -> bool:
+    if a.is_symlink() or b.is_symlink():
+        return a.is_symlink() and b.is_symlink() and os.readlink(a) == os.readlink(b)
+    if a.is_file() and b.is_file():
+        try:
+            return a.read_bytes() == b.read_bytes()
+        except OSError:
+            return False
+    if a.is_dir() and b.is_dir():
+        try:
+            a_entries = sorted(p.name for p in a.iterdir())
+            b_entries = sorted(p.name for p in b.iterdir())
+        except OSError:
+            return False
+        if a_entries != b_entries:
+            return False
+        return all(_paths_identical(a / name, b / name) for name in a_entries)
+    return False
+
+
+def ensure_claude_skills_symlink(project_root: Path, check_only: bool, drifted: list[str]) -> bool:
     agents_skills = project_root / ".agents" / "skills"
-    if not agents_skills.is_dir():
-        return
     link = project_root / ".claude" / "skills"
     target = "../.agents/skills"
-    if link.is_symlink() and os.readlink(link) == target:
-        return
+
+    has_agents_dir = agents_skills.is_dir()
+    has_real_claude_dir = link.is_dir() and not link.is_symlink()
+    if not has_agents_dir and not has_real_claude_dir:
+        return True
+
+    if has_agents_dir and link.is_symlink() and os.readlink(link) == target:
+        return True
+
     if check_only:
         drifted.append(".claude/skills (symlink -> ../.agents/skills)")
-        return
+        return True
+
+    if link.is_file() and not link.is_symlink():
+        print(
+            "error: .claude/skills is a regular file; move or remove it manually before symlinking to ../.agents/skills",
+            file=sys.stderr,
+        )
+        return False
+
     link.parent.mkdir(parents=True, exist_ok=True)
-    if link.is_symlink() or link.is_file():
+
+    if has_real_claude_dir:
+        if not agents_skills.exists() and not agents_skills.is_symlink():
+            agents_skills.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(link), str(agents_skills))
+            print("migrate: .claude/skills -> .agents/skills")
+            link.symlink_to(target)
+            print("synced: .claude/skills -> ../.agents/skills")
+            return True
+
+        if not has_agents_dir:
+            print(
+                "error: .agents/skills exists but is not a directory; resolve manually before syncing .claude/skills",
+                file=sys.stderr,
+            )
+            return False
+
+        to_remove: list[Path] = []
+        to_move: list[tuple[Path, Path]] = []
+        conflicts: list[str] = []
+
+        for child in sorted(link.iterdir()):
+            if child.name == ".DS_Store" and child.is_file() and not child.is_symlink():
+                to_remove.append(child)
+                continue
+
+            dst = agents_skills / child.name
+            if child.is_symlink():
+                if _symlink_points_into(child, agents_skills):
+                    to_remove.append(child)
+                elif not dst.exists() and not dst.is_symlink():
+                    to_move.append((child, dst))
+                elif dst.is_symlink() and os.readlink(dst) == os.readlink(child):
+                    to_remove.append(child)
+                else:
+                    conflicts.append(
+                        f".claude/skills/{child.name} (symlink -> {os.readlink(child)}) conflicts with .agents/skills/{child.name}"
+                    )
+            else:
+                if not dst.exists() and not dst.is_symlink():
+                    to_move.append((child, dst))
+                elif _paths_identical(child, dst):
+                    to_remove.append(child)
+                else:
+                    conflicts.append(f".claude/skills/{child.name} differs from .agents/skills/{child.name}")
+
+        if conflicts:
+            print(
+                "error: cannot replace .claude/skills with symlink -> ../.agents/skills due to conflicting skill(s):",
+                file=sys.stderr,
+            )
+            for msg in conflicts:
+                print(f"  - {msg}", file=sys.stderr)
+            print(
+                "Resolve the conflict manually (merge into .agents/skills/ and remove the duplicate from .claude/skills/), "
+                "then re-run sync.py.",
+                file=sys.stderr,
+            )
+            return False
+
+        for child, dst in to_move:
+            shutil.move(str(child), str(dst))
+            print(f"migrate: .claude/skills/{child.name} -> .agents/skills/{child.name}")
+
+        for child in to_remove:
+            if child.is_symlink() or child.is_file():
+                child.unlink()
+            elif child.is_dir():
+                shutil.rmtree(child)
+
+        link.rmdir()
+    elif link.is_symlink():
         link.unlink()
-    elif link.is_dir():
-        shutil.rmtree(link)
+
     link.symlink_to(target)
     print("synced: .claude/skills -> ../.agents/skills")
+    return True
 
 
 def main(argv: list[str]) -> int:
@@ -504,7 +622,8 @@ def main(argv: list[str]) -> int:
     )
 
     sync_bundled_skills(cfg, harness_dir, project_root, check_only, drifted)
-    ensure_claude_skills_symlink(project_root, check_only, drifted)
+    if not ensure_claude_skills_symlink(project_root, check_only, drifted):
+        return 1
 
     if check_only:
         if drifted:
