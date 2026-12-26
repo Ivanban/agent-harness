@@ -87,6 +87,7 @@ def test_syntax() -> None:
         "core/scripts/clean-run.sh",
         "stacks/ios-swift/scripts/slot-env.sh",
         "stacks/ios-swift/scripts/review-context.sh",
+        "stacks/ios-swift/scripts/swiftlint.sh",
         "stacks/ios-swift/templates/build.sh",
         "stacks/ios-swift/templates/test.sh",
         "stacks/android-kotlin/scripts/lint-guards.sh",
@@ -100,6 +101,8 @@ def test_syntax() -> None:
     ):
         run(["sh", "-n", str(HARNESS_ROOT / rel)], cwd=HARNESS_ROOT)
     for py_file in sorted((HARNESS_ROOT / "bin").glob("*.py")):
+        py_compile.compile(str(py_file), doraise=True)
+    for py_file in sorted((HARNESS_ROOT / "stacks").glob("*/scripts/*.py")):
         py_compile.compile(str(py_file), doraise=True)
     print("PASS: test_syntax")
 
@@ -2114,11 +2117,139 @@ def test_non_destructive_adoption() -> None:
     print("PASS: test_non_destructive_adoption")
 
 
+def test_ios_check_nested_qualification() -> None:
+    checker = HARNESS_ROOT / "stacks" / "ios-swift" / "scripts" / "check-nested-qualification.py"
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+
+        # Clean multi-file fixture covering every allowed case (should pass with 0 findings).
+        clean = tmp / "clean"
+        clean.mkdir()
+        (clean / "Card.swift").write_text(
+            """import SwiftUI
+
+struct Card: View {
+    private static let wideWidth: CGFloat = 560
+
+    private struct Content: View {
+        var body: some View { EmptyView() }
+    }
+
+    private struct Sizing: ViewModifier {
+        // ViewModifier.Content is shadowed by Card.Content; Self.Content is required.
+        func body(content: Self.Content) -> some View { content }
+    }
+
+    private struct Layout {
+        let isWide: Bool
+        init(width: CGFloat) {
+            // Static member of enclosing type called from nested type requires Card.
+            isWide = width >= Card.wideWidth
+        }
+    }
+
+    var body: some View {
+        let _ = "Card.BarData in string is ignored"
+        // Card.BarData in comment is ignored
+        BarArea(data: BarData(value: Self.wideWidth))
+    }
+
+    static func helper() -> Int { 1 }
+}
+
+#Preview {
+    Card.BarArea(data: Card.BarData(value: 0))
+}
+""",
+            encoding="utf-8",
+        )
+        (clean / "Card+BarArea.swift").write_text(
+            """import SwiftUI
+
+extension Card {
+    struct BarData: Equatable {
+        let value: CGFloat
+        var count: Int { Card.helper() }
+    }
+
+    struct BarArea: View {
+        let data: BarData
+        var body: some View { EmptyView() }
+    }
+
+    struct Item {}
+
+    struct Shadowed {
+        struct Item {}
+        // Card.Item is shadowed by Shadowed.Item, so Card.Item is required.
+        let outer: Card.Item
+    }
+}
+
+extension Card.BarArea {
+    // Top-level `extension Outer.Inner` does not put `Outer` siblings in unqualified scope.
+    func makeData() -> Card.BarData {
+        Card.BarData(value: 1)
+    }
+}
+
+extension Card.Shadowed: Equatable {
+    static func == (lhs: Self, rhs: Self) -> Bool { true }
+}
+""",
+            encoding="utf-8",
+        )
+        res_clean = run(["python3", "-I", str(checker), str(clean)], cwd=HARNESS_ROOT, check=False)
+        assert res_clean.returncode == 0, f"Unexpected findings on clean fixture:\n{res_clean.stdout}\n{res_clean.stderr}"
+
+        # Violating fixture covering redundant `Owner.`, `Self.`, and nested-of-nested prefixes.
+        bad = tmp / "bad"
+        bad.mkdir()
+        (bad / "Card.swift").write_text(
+            """struct Card {
+    struct BarData {}
+    struct Outer {
+        struct Sub {}
+        let a: Outer.Sub
+        let b: Card.Outer.Sub
+        let c: Self.Sub
+    }
+    func make() -> Self.BarData {
+        Card.BarData()
+    }
+}
+""",
+            encoding="utf-8",
+        )
+        (bad / "Card+Area.swift").write_text(
+            """extension Card {
+    struct BarArea {
+        let data: Card.BarData
+    }
+}
+""",
+            encoding="utf-8",
+        )
+        res_bad = run(["python3", "-I", str(checker), str(bad)], cwd=HARNESS_ROOT, check=False)
+        assert res_bad.returncode == 1, f"Expected findings on bad fixture:\n{res_bad.stdout}"
+        lines = res_bad.stdout.strip().splitlines()
+        assert len(lines) == 6, f"Expected 6 findings, got {len(lines)}:\n{res_bad.stdout}"
+        assert any("Card.swift:5:" in line and "'Outer.'" in line for line in lines), res_bad.stdout
+        assert any("Card.swift:6:" in line and "'Card.Outer.'" in line for line in lines), res_bad.stdout
+        assert any("Card.swift:7:" in line and "'Self.'" in line for line in lines), res_bad.stdout
+        assert any("Card.swift:9:" in line and "'Self.'" in line for line in lines), res_bad.stdout
+        assert any("Card.swift:10:" in line and "'Card.'" in line for line in lines), res_bad.stdout
+        assert any("Card+Area.swift:3:" in line and "'Card.'" in line for line in lines), res_bad.stdout
+
+    print("PASS: test_ios_check_nested_qualification")
+
+
 def main() -> int:
     test_core_is_stack_agnostic()
     test_syntax()
     test_stack_none_isolation()
     test_ios_stack_pack()
+    test_ios_check_nested_qualification()
     test_android_stack_pack()
     test_android_templates_and_guards()
     test_web_ts_stack_pack()

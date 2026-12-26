@@ -3,6 +3,7 @@
 # - runs SwiftLint (--strict) layering swiftlint-base.yml + project .swiftlint.yml
 # - bans swiftlint:disable escape hatches
 # - checks SwiftUI View bodies for heavy let preambles and inline closure bindings (SW11)
+# - checks for redundant enclosing-type or Self prefixes on nested types (SW7)
 # - verifies Swift Testing (no XCTest) in SWIFTLINT_TEST_DIRS
 # - enforces 400-line limit on PREVIEW_SUPPORT_PATH (SW6)
 #
@@ -46,13 +47,15 @@ if [ -n "${SWIFTLINT_SOURCE_DIRS:-}" ]; then
     fi
 fi
 
-# Keep SwiftUI View bodies thin (SW11): max 3 top-level bindings, no local closure bindings.
+# Keep SwiftUI View bodies thin (SW11) and nested type references unqualified inside their owner (SW7).
 if [ -n "${SWIFTLINT_SOURCE_DIRS:-}" ]; then
     if command -v python3 >/dev/null 2>&1; then
         # shellcheck disable=SC2086
         python3 -I "$STACK_DIR/scripts/check-view-body.py" $SWIFTLINT_SOURCE_DIRS || status=1
+        # shellcheck disable=SC2086
+        python3 -I "$STACK_DIR/scripts/check-nested-qualification.py" $SWIFTLINT_SOURCE_DIRS || status=1
     else
-        echo "error: python3 is required for check-view-body.py." >&2
+        echo "error: python3 is required for check-view-body.py and check-nested-qualification.py." >&2
         status=1
     fi
 fi
