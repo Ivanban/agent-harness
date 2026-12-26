@@ -15,7 +15,7 @@ Reusable stack rules for Swift 6 and SwiftUI iOS projects. Read alongside `AGENT
   - Top-level exceptions: `private` preview helpers at bottom of view file; types with `static` stored properties for a generic owner; `public` core module types (keep spec API names flat).
   - Explicit access levels on file-local helpers. Extensions live in the type's file or `Type+Topic.swift` (`private` single-file stays in file).
 
-## SwiftUI rules (SW1–SW11)
+## SwiftUI rules (SW1–SW12)
 
 Stable IDs quoted by tasks instead of loading full SwiftUI skill files.
 
@@ -30,7 +30,8 @@ Stable IDs quoted by tasks instead of loading full SwiftUI skill files.
 - **SW9. Typography and color.** Semantic text styles, explicit `.fontWeight(_:)`, and system semantic colors only (enforced by SwiftLint).
 - **SW10. Accessibility.** Hide decorative drawing (progress fills, marks, redundant dots). Interactive elements keep 44 × 44 pt tap targets and accessibility labels.
 - **SW11. Thin `body`.** Keep `var body` about view structure, not data preparation: at most 3 top-level local bindings (`let`/`var`, excluding `@Bindable var`) and no local closure/view-factory bindings (`let x = { ... }`) in `body`. Group multi-step derivations into a value struct (`let data = ...`) initialized outside `body` (enforced by `check-view-body.py`).
+- **SW12. View-first type order.** Inside a `View` type, place nested types below `var body`. In any type or extension containing nested `View` types, declare `View` structs before non-`View` supporting types (`struct`, `enum`, `class`, `actor`, `ViewModifier`) (enforced by `check-view-type-order.py`).
 
 ## Skill index pattern
 
-Skills live in `.agents/skills/` (`.claude/skills` symlinks to it), synced from Xcode via `scripts/update-skills.sh` — never edit them manually. Skills are not auto-loaded; tasks name them in `Skills:` only for unusual work (custom `Layout`, animation, non-trivial environment key, tricky `ForEach` identity) and state why. Default for SwiftUI is `SW1`–`SW11` above.
+Skills live in `.agents/skills/` (`.claude/skills` symlinks to it), synced from Xcode via `scripts/update-skills.sh` — never edit them manually. Skills are not auto-loaded; tasks name them in `Skills:` only for unusual work (custom `Layout`, animation, non-trivial environment key, tricky `ForEach` identity) and state why. Default for SwiftUI is `SW1`–`SW12` above.

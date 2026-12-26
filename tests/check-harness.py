@@ -2244,12 +2244,193 @@ extension Card.Shadowed: Equatable {
     print("PASS: test_ios_check_nested_qualification")
 
 
+def test_ios_check_view_type_order() -> None:
+    checker = HARNESS_ROOT / "stacks" / "ios-swift" / "scripts" / "check-view-type-order.py"
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+
+        # Clean multi-file fixture covering every allowed case (should pass with 0 findings).
+        clean = tmp / "clean"
+        clean.mkdir()
+        (clean / "Card.swift").write_text(
+            """import SwiftUI
+
+struct Card<Primary: View>: View {
+    let body: String
+    let primary: Primary
+
+    var body: some View {
+        let _ = "struct Ignored: View {}"
+        Row(title: body)
+    }
+
+    func helper() {
+        struct LocalModel {}
+        struct LocalView: View {
+            var body: some View { EmptyView() }
+        }
+        _ = (LocalModel(), LocalView())
+    }
+
+    private struct Row: View {
+        let title: String
+        var body: some View { Text(verbatim: title) }
+    }
+
+    private struct Wrapper<Content: View>: Equatable {
+        let count: Int
+    }
+
+    private struct Sizing: ViewModifier {
+        func body(content: Content) -> some View { content }
+    }
+
+    private enum Mode {
+        case compact, wide
+    }
+}
+
+private enum PreviewData {
+    static let title = "Sample"
+}
+
+private struct CardPreview: View {
+    var body: some View {
+        Card(body: PreviewData.title, primary: EmptyView())
+    }
+}
+
+#Preview {
+    CardPreview()
+}
+""",
+            encoding="utf-8",
+        )
+        (clean / "Card+BarArea.swift").write_text(
+            """import SwiftUI
+
+extension Card {
+    struct BarArea: View {
+        var body: some View { EmptyView() }
+    }
+
+    struct BarContent: Equatable, SwiftUI.View {
+        var body: some View { EmptyView() }
+    }
+
+    struct Bridge: UIViewRepresentable {
+        func makeUIView(context: Context) -> UIView { UIView() }
+        func updateUIView(_ uiView: UIView, context: Context) {}
+    }
+
+    struct BarData: Equatable {
+        let value: Int
+    }
+
+    enum MotionState {
+        case idle
+    }
+}
+""",
+            encoding="utf-8",
+        )
+        res_clean = run(["python3", "-I", str(checker), str(clean)], cwd=HARNESS_ROOT, check=False)
+        assert res_clean.returncode == 0, f"Unexpected findings on clean fixture:\n{res_clean.stdout}\n{res_clean.stderr}"
+
+        # Violating fixture covering interleaved extension types, data-before-View,
+        # generic non-View `<Content: View>` before View, and nested types above `var body`.
+        bad = tmp / "bad"
+        bad.mkdir()
+        (bad / "Card.swift").write_text(
+            """import SwiftUI
+
+struct Card: View {
+    private enum Route {
+        case detail
+    }
+
+    private struct Header: View {
+        var body: some View { EmptyView() }
+    }
+
+    var body: some View {
+        Header()
+    }
+
+    private struct Metrics {
+        let width: CGFloat
+    }
+
+    private struct Footer: View {
+        var body: some View { EmptyView() }
+    }
+}
+""",
+            encoding="utf-8",
+        )
+        (bad / "Card+BarArea.swift").write_text(
+            """import SwiftUI
+
+extension Card {
+    struct BarArea: View {
+        var body: some View { EmptyView() }
+    }
+
+    struct BarData: Equatable {}
+
+    struct BarContent: View {
+        var body: some View { EmptyView() }
+    }
+
+    struct GenericHolder<Content: View> {}
+
+    struct BarRow: View {
+        var body: some View { EmptyView() }
+    }
+}
+""",
+            encoding="utf-8",
+        )
+        res_bad = run(["python3", "-I", str(checker), str(bad)], cwd=HARNESS_ROOT, check=False)
+        assert res_bad.returncode == 1, f"Expected findings on bad fixture:\n{res_bad.stdout}"
+        lines = res_bad.stdout.strip().splitlines()
+        assert len(lines) == 6, f"Expected 6 findings, got {len(lines)}:\n{res_bad.stdout}"
+        assert any("Card.swift:4:" in line and "'Route'" in line and "below 'var body'" in line for line in lines), res_bad.stdout
+        assert any("Card.swift:8:" in line and "'Header'" in line and "below 'var body'" in line for line in lines), res_bad.stdout
+        assert any("Card.swift:8:" in line and "'Header'" in line and "'Route'" in line for line in lines), res_bad.stdout
+        assert any("Card.swift:20:" in line and "'Footer'" in line and "'Route'" in line for line in lines), res_bad.stdout
+        assert any("Card+BarArea.swift:10:" in line and "'BarContent'" in line and "'BarData'" in line for line in lines), res_bad.stdout
+        assert any("Card+BarArea.swift:16:" in line and "'BarRow'" in line and "'BarData'" in line for line in lines), res_bad.stdout
+
+        # Generic data struct `<Content: View>` before a View must still be treated as non-View.
+        generic_bad = tmp / "generic_bad"
+        generic_bad.mkdir()
+        (generic_bad / "Box+Nested.swift").write_text(
+            """import SwiftUI
+
+extension Box {
+    struct Holder<Content: View> {}
+    struct Row: View {
+        var body: some View { EmptyView() }
+    }
+}
+""",
+            encoding="utf-8",
+        )
+        res_generic = run(["python3", "-I", str(checker), str(generic_bad)], cwd=HARNESS_ROOT, check=False)
+        assert res_generic.returncode == 1, f"Expected finding on generic_bad:\n{res_generic.stdout}"
+        assert "Box+Nested.swift:5:" in res_generic.stdout and "'Holder'" in res_generic.stdout, res_generic.stdout
+
+    print("PASS: test_ios_check_view_type_order")
+
+
 def main() -> int:
     test_core_is_stack_agnostic()
     test_syntax()
     test_stack_none_isolation()
     test_ios_stack_pack()
     test_ios_check_nested_qualification()
+    test_ios_check_view_type_order()
     test_android_stack_pack()
     test_android_templates_and_guards()
     test_web_ts_stack_pack()

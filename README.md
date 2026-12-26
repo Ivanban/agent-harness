@@ -106,7 +106,7 @@ agent-harness/
     ├── ios-swift/             # Reusable iOS / Swift 6 / SwiftUI stack pack
     │   ├── stack.json         # Recommended MCPs (Sosumi), Xcode plugin, skills, CLI prereqs, role tools
     │   ├── SETUP.md           # Step-by-step developer onboarding for iOS
-    │   ├── rules.md           # Reusable Swift 6 & SwiftUI rules (SW1–SW11)
+    │   ├── rules.md           # Reusable Swift 6 & SwiftUI rules (SW1–SW12)
     │   ├── automation.md      # iOS Planner / Tester / Reviewer addendum (RenderPreview, withKnownIssue)
     │   ├── swiftlint-base.yml # Reusable SwiftLint base configuration
     │   ├── scripts/           # Reusable swiftlint.sh and Xcode update-skills.sh
