@@ -4,7 +4,7 @@ Reusable stack rules for Swift 6 and SwiftUI iOS projects. Read alongside `AGENT
 
 ## Swift and platform rules (beyond tooling)
 
-- **Testing:** Unit tests use Swift Testing (`import Testing`), never `XCTest` (mark code defects with `withKnownIssue` + `<spec>/<ID>`). UI tests use `XCTestCase` + `XCUIAutomation` (`XCTExpectFailure` + `<spec>/<ID>`; Xcode 27.3 `FB25692723` breaks sequential Swift Testing UI launches). Name the simulator used in the handover.
+- **Testing:** Unit tests: Swift Testing (`import Testing`; defects: `withKnownIssue` + `<spec>/<ID>`). UI tests: `XCTestCase` + `XCUIAutomation` (`XCTExpectFailure` + `<spec>/<ID>`; Xcode 27.3 `FB25692723` breaks sequential Swift Testing UI launches). Name the simulator in the handover.
   - **Fast UI tests:** Keep `XCTestCase` classes balanced (~2–4 cohesive test methods, 1 cold launch per test) for `xcodebuild` parallel simulator clones; disable animations under `#if DEBUG` `--ui-testing`; prefer immediate-check polling over XCUI's `waitForExistence`/`waitForNonExistence` (~1s initial poll delay); avoid `.accessibilityIdentifier` on SwiftUI containers wrapping identified children; tap `Form` `Toggle`s via `toggle.switches.firstMatch`; dismiss iOS 26+ popover `confirmationDialog` Cancel by tapping outside.
 - **Models:** Domain and model types are `Sendable` value types (`struct` or `enum`).
 - **Synchronized folders:** When the app target uses Xcode synchronized folders, new files are picked up automatically without editing `project.pbxproj`.
@@ -24,13 +24,13 @@ Stable IDs quoted by tasks instead of loading full SwiftUI skill files.
 - **SW3. Cheap `init`.** Store inputs only; no decoding, formatting, sorting, or allocation (prepare in the model layer).
 - **SW4. No single-child `Group`.** Use `Group` only for multiple siblings or an `if/else` sharing a modifier.
 - **SW5. Text is `LocalizedStringResource`.** User-facing text properties/params use `LocalizedStringResource` (never `String`); views use generated String Catalog symbols; debug/non-localized UI uses `Text(verbatim:)`; user content is never localized. Add new keys to the String Catalog first.
-- **SW6. `#Preview` rules.** Place `#Preview` blocks at the bottom of each view file using shared preview support. `Owner+Nested.swift` sections have no previews (shown via owner). Add extra previews only for hard-to-reach states or a spec's Previews list. Preview helpers: `private` at bottom of view file; shared data/free functions in `Debug/PreviewSupport.swift` (split into `#if DEBUG` `Debug/PreviewSupport+<Topic>.swift` if > 400 lines); type extensions in `Debug/<Type>+Preview.swift`.
-- **SW7. Nested naming.** Drop owner stem (`ListEditorView.NameSection`), unless colliding with SwiftUI (`Layout`, `Section`, `Group`, ... → `TimerRow.RowLayout`). Nested-of-nested goes in the outermost owner and keeps its name. Reference nested types unqualified inside their owner or `extension Owner` — omit redundant `Owner.` / `Self.` prefixes (enforced by `check-nested-qualification.py`).
+- **SW6. `#Preview` rules.** Place `#Preview` blocks at the bottom of each view file (`Owner+Nested.swift` sections have none; shown via owner). Add extra previews only for hard-to-reach states or a spec's Previews list. Helpers: `private` at bottom of view file; shared fixtures in `Debug/PreviewSupport.swift`; type extensions in `Debug/<Type>+Preview.swift`.
+- **SW7. Nested naming.** Drop owner stem (`ListEditorView.NameSection`) unless colliding with SwiftUI (`Layout`, `Section`, `Group`, ... → `TimerRow.RowLayout`). Nested-of-nested goes in the outermost owner and keeps its name.
 - **SW8. Minimal observation.** Only views reading high-frequency/ticking state re-render on ticks; pass plain values to idle/finished views, pass values/closures down, read `@Environment` only where needed.
-- **SW9. Typography and color.** Semantic text styles, explicit `.fontWeight(_:)`, and system semantic colors only (enforced by SwiftLint).
+- **SW9. Typography and color.** Semantic text styles, explicit `.fontWeight(_:)`, and system semantic colors only.
 - **SW10. Accessibility.** Hide decorative drawing (progress fills, marks, redundant dots). Interactive elements keep 44 × 44 pt tap targets and accessibility labels.
-- **SW11. Thin `body`.** Keep `var body` about view structure, not data preparation: at most 3 top-level local bindings (`let`/`var`, excluding `@Bindable var`) and no local closure/view-factory bindings (`let x = { ... }`) in `body`. Group multi-step derivations into a value struct (`let data = ...`) initialized outside `body` (enforced by `check-view-body.py`).
-- **SW12. View-first type order.** Inside a `View` type, place nested types below `var body`. In any type or extension containing nested `View` types, declare `View` structs before non-`View` supporting types (`struct`, `enum`, `class`, `actor`, `ViewModifier`) (enforced by `check-view-type-order.py`).
+- **SW11. Thin `body`.** Keep `var body` declarative; move multi-step derivations into a helper/value struct outside `body` (no local closure/view-factory bindings).
+- **SW12. View-first type order.** Declare nested types below `var body`, and nested `View` structs before supporting types.
 
 ## Skill index pattern
 
