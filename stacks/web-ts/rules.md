@@ -6,7 +6,7 @@ Reusable stack rules for TypeScript web apps (Next.js App Router, React, Tailwin
 
 - **Strict TypeScript and no escape hatches:** Keep `strict: true` and `noUncheckedIndexedAccess: true`; never use `any`, `@ts-ignore`, `@ts-nocheck`, or `eslint-disable` in production code (enforced by ESLint + `lint-guards.sh`).
 - **Runtime boundary validation:** Validate every untrusted boundary (external APIs, CSV/JSON files, HTTP query/route params, LLM JSON outputs) at runtime with `zod`.
-- **Offline unit tests and defect marking:** Unit tests run 100% offline with zero live network calls (`bun test` / Vitest). Mark failing code defects with `test.failing("KNOWN: <rule-id> — <summary>", ...)` — never alter expected values to match buggy code.
+- **Offline unit tests and defect marking:** Unit tests run 100% offline with zero live network calls (`bun test` / Vitest). Mark failing code defects with `test.failing("KNOWN: <spec>/<ID> — <summary>", ...)` — never alter expected values to match buggy code.
 - **Recent web APIs:** Verify recent Next.js, React 19, Tailwind v4, Base UI, and Zod APIs via Context7 MCP before writing code.
 
 ## Web and React architecture rules (WT1–WT10)

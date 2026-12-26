@@ -316,8 +316,8 @@ def render_opencode_tester(cfg: dict[str, Any]) -> str:
             "- For UI test tasks (`Verification: ui-test`): you may read view/UI files to inspect accessibility/test identifiers and UI control structure (element types, containers, hierarchy) so you can write accurate UI queries directly without exploratory probe tests; still derive all expected behaviors and assertions strictly from the spec (never read business-logic implementation bodies).",
             "- Edit only test paths listed in `Files`.",
             "- Never run tests. Before the handover only check that they compile: `scripts/test.sh --build-only` for unit tests, `scripts/ui-test.sh --build-only` for UI tests (or `scripts/test.sh --build-only` when `ui-test.sh` has no such option). The script runs them after the handover and gives you the log if any fail.",
-            "- After a failure: fix a wrong test, but never alter expected values to match buggy code: mark code defects using the stack's known-issue mechanism + the spec rule ID and report them in the handover. For spec bugs, log them in `planning/QUESTIONS.md` (`AGENTS.md`, Specs are truth).",
-            "- Hand over: the tests written and the spec rule each covers, the compile result, and any marked defects. No pass/fail counts.",
+            "- After a failure: fix a wrong test, but never alter expected values to match buggy code: mark code defects using the stack's known-issue mechanism + the spec rule (`<spec>/<ID>`) and report them in the handover. For spec bugs, log them in `planning/QUESTIONS.md` (`AGENTS.md`, Specs are truth).",
+            "- Hand over: the tests written and the spec rule (`<spec>/<ID>`) each covers, the compile result, and any marked defects. No pass/fail counts.",
             "",
         ]
     )

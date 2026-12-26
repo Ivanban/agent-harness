@@ -17,7 +17,7 @@ Used by the planner to write task files in `planning/tasks/pending/`. Executors 
 # 00N — Title                    <- or `<slug>-01 — Title` in parallel `--run <slug>` mode
 
 Role: Tester                     <- only for test tasks; omitted means Executor
-Read: a.md (R4, R7), b.md (A5)   <- rule IDs only; fallback for the Rules section
+Read: a/R4, a/R7, b/R5           <- `<spec>/<ID>` citations only; fallback for the Rules section
 Skills: <skill-name> (<ref.md>)  <- optional; omit unless unusual work
 Depends on: 00M
 Verification: unit               <- unit | unit (tests: 00M) | ui-test | ui-test (<Suite>[, <SuiteB>]) | preview | device | manual | spike (<qa-file>) | build-only
@@ -30,11 +30,11 @@ One or two sentences.
 - Modify: path
 
 ## Rules
-Quoted verbatim from the spec, each with its ID and file (e.g. **R4** `engine.md`). Rules the quoted text leans on but that are not quoted are named as `see R14 (not quoted)`. Design values are quoted from `design-tokens.md` by token ID when applicable.
+Quoted verbatim from the spec, each with its `<spec>/<ID>` citation (e.g. **`engine/R4`**). Rules the quoted text leans on but that are not quoted are named as `see engine/R14 (not quoted)`. Design values are quoted from `design-tokens.md` by token ID (e.g. `design-tokens/T-10`) when applicable.
 If a quoted rule conflicts with the spec, the spec wins. Flag it, don't resolve it.
 
 ## Requirements
-Numbered, concrete, referencing the quoted rules (e.g. engine R4).
+Numbered, concrete, referencing the quoted rules (e.g. `engine/R4`).
 
 ## Acceptance criteria
 Checked according to `Verification:` (unit tests, preview/visual render, or QA file).

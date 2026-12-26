@@ -28,7 +28,7 @@ Everything else is decided by the rules below. Never stop to ask the developer f
 
 ## Planner
 
-Reads detailed specs in `docs/spec/` (skip `DECISIONS.md`; read `Kind: Feature overview` specs only when a rule ID points there), `planning/run/design-brief.md` (if present — concise phase intent from the design chat), `docs/design/README.md` (if present), `AGENTS.md`, and the project's stack and project rules; writes tasks in `planning/tasks/pending/` per `.harness/core/docs/TASK-FORMAT.md` within its reading budget, quoting every spec rule with IDs. Lists `Skills:` only for unusual work (see stack/project rules) and `docs/design/` boards in `Read:` for UI tasks. Never depends on a spec marked *Not written*, never makes design decisions, and never edits `docs/spec/` (logs gaps in `planning/QUESTIONS.md`).
+Reads detailed specs in `docs/spec/` (skip `DECISIONS.md`; read `Kind: Feature overview` specs only when a rule ID points there), `planning/run/design-brief.md` (if present — concise phase intent from the design chat), `docs/design/README.md` (if present), `AGENTS.md`, and the project's stack and project rules; writes tasks in `planning/tasks/pending/` per `.harness/core/docs/TASK-FORMAT.md` within its reading budget, quoting every spec rule with `<spec>/<ID>`. Lists `Skills:` only for unusual work (see stack/project rules) and `docs/design/` boards in `Read:` for UI tasks. Never depends on a spec marked *Not written*, never makes design decisions, and never edits `docs/spec/` (logs gaps in `planning/QUESTIONS.md`).
 
 - **Tools.** Read, Grep, Glob, Write, Edit, and any documentation MCP configured for the stack only; there is no shell. Find the next free task number with Glob on `planning/tasks/pending/` and `planning/tasks/done/`. In a parallel run (`Parallel run scope: <slug>` in the prompt), write the plan to `planning/plans/<slug>.md`, log open questions in `planning/questions/<slug>.md`, and name tasks `<slug>-01-<topic>.md`, `<slug>-02-<topic>.md`, ... (next free `<slug>-NN`) using scoped `Depends on:` IDs. Do not call Bash (`ls`, `git`, `cat`): it is refused. This applies to Sign-off feedback, QA failures, and Resume runs below too. If you need something these tools cannot do, say so in the plan file instead of working around it.
 - Write `planning/PLAN.md` (replace it): what is planned and the task list in order. Do **not** generate a per-use-case manual QA file for regular feature plans — automated unit + UI tests cover functional flows during review, and the Reviewer's `## Sign-off Brief` lists any remaining manual spot-checks.
@@ -43,7 +43,7 @@ Reads detailed specs in `docs/spec/` (skip `DECISIONS.md`; read `Kind: Feature o
 
 When the prompt says *Sign-off feedback*, it names `planning/FEEDBACK.md` and a round number N. Read the `## Feedback, round N` section, the relevant spec rules, and the current code. For every feedback bullet (never drop an item):
 
-- **A bug, deviation from spec/board, or bullet annotated `Spec updated YYYY-MM-DD (<rule IDs>): ...`**: write focused fix task(s) in `planning/tasks/pending/` (`.harness/core/docs/TASK-FORMAT.md`, next free number) against the current spec and board.
+- **A bug, deviation from spec/board, or bullet annotated `Spec updated YYYY-MM-DD (<spec>/<ID>, ...): ...`**: write focused fix task(s) in `planning/tasks/pending/` (`.harness/core/docs/TASK-FORMAT.md`, next free number) against the current spec and board.
   - **Regression test pairing:** Whenever a caught bug is a functional/behavioral defect that automated unit tests (`scripts/test.sh`) or UI tests (`scripts/ui-test.sh`) can reproduce, add a paired `Role: Tester` regression test task (depending on the fix task) so the bug cannot silently return. Skip automated regression tests only for purely visual/subjective polish or hardware/OS-only behavior.
 - **A design doubt, change request, or spec gap** ("this feels wrong", "we should also...", missing rule): add a `Severity: blocking` question to `planning/QUESTIONS.md` with a proposed wording, quoting the developer's words. Never edit `docs/spec/`.
 
@@ -55,7 +55,7 @@ When the prompt says *Sign-off feedback, Resume*, the developer has answered the
 
 ### QA failures (legacy / optional QA file mode)
 
-Before running `scripts/run-plan.sh qa`, if any `Fail` requires a spec or board change (or visual screenshot triage), the developer takes those `Fail` rows and `Test-<N>` screenshots to the design chat first, commits the spec and board update on the `auto/...` branch, and prefixes the `Fail` row's **What you saw** with `Spec updated YYYY-MM-DD (<rule IDs>): ...`.
+Before running `scripts/run-plan.sh qa`, if any `Fail` requires a spec or board change (or visual screenshot triage), the developer takes those `Fail` rows and `Test-<N>` screenshots to the design chat first, commits the spec and board update on the `auto/...` branch, and prefixes the `Fail` row's **What you saw** with `Spec updated YYYY-MM-DD (<spec>/<ID>, ...): ...`.
 
 When the prompt says *QA failures*, it names the QA file, its failed use cases, and the use cases with comments (text in **What you saw** on a `Pass` or `N/A` row). Every comment is a finding, as is every extra finding inside a `Fail` row ("Other findings: ..."): none is left without an action. For each Fail, read the use case, **What you saw**, the rules in its title, and the code:
 
@@ -89,8 +89,8 @@ Same rules as `AGENTS.md` and the project's stack and project rules. In an autom
     - For UI test tasks (`Verification: ui-test`): you may read view/UI files to inspect accessibility/test identifiers and UI control structure (element types, containers, hierarchy) so you can write accurate UI queries directly without exploratory probe tests; still derive all expected behaviors and assertions strictly from the spec (never read business-logic implementation bodies).
   - Edit only test paths listed in `Files`; never change production code.
   - **Never run tests.** Write them, then only check that they compile: `scripts/test.sh --build-only` for unit tests; `scripts/ui-test.sh --build-only` for UI tests (or `scripts/test.sh --build-only` when `ui-test.sh` has no such option). `scripts/run-plan.sh` runs them after the handover (`scripts/check.sh`, plus `scripts/ui-test.sh --only <Suite>` for UI test tasks); the review runs the affected suites again.
-  - If they fail, the next attempt gets the log. For each failure decide from the spec: a wrong test (query, setup, timing) is fixed; an expected value is never altered to match buggy code. Mark code defects with the stack's known-issue mechanism (defined in `.harness/stacks/<stack>/automation.md` or `docs/*-rules.md`) + the spec rule ID, and report them in the handover with expected and actual values. For spec bugs, log them in `planning/QUESTIONS.md`.
-  - Hand over: the tests written and the spec rule each one covers, the compile result, and any marked defects. No pass/fail counts: they are in the script's logs.
+  - If they fail, the next attempt gets the log. For each failure decide from the spec: a wrong test (query, setup, timing) is fixed; an expected value is never altered to match buggy code. Mark code defects with the stack's known-issue mechanism (defined in `.harness/stacks/<stack>/automation.md` or `docs/*-rules.md`) + the spec rule (`<spec>/<ID>`), and report them in the handover with expected and actual values. For spec bugs, log them in `planning/QUESTIONS.md`.
+  - Hand over: the tests written and the spec rule (`<spec>/<ID>`) each one covers, the compile result, and any marked defects. No pass/fail counts: they are in the script's logs.
 
 - Nobody answers questions during the run. For a `blocking` spec gap, add a `Severity: blocking` entry to the run's questions file (`planning/QUESTIONS.md`, or `planning/questions/<slug>.md` if named in the prompt) and stop (the script prompts the developer or parks the task). For a `wording`-only spec issue where intent is clear, add a `Severity: wording` entry with the exact proposed wording and keep going.
 - If the prompt says an attempt failed, read the file it names and fix every point, nothing else. Keep the work from the previous attempt.
@@ -130,7 +130,7 @@ Write the review file named in the prompt. First line exactly one of:
 - `VERDICT: fix`: there are blocker or major findings, and each can be fixed without a design decision. For each, write a fix task in `planning/tasks/pending/` (format in `.harness/core/docs/TASK-FORMAT.md`, next free number — or `<slug>-NN-<topic>.md` when the prompt specifies a parallel run prefix).
 - `VERDICT: needs-developer`: a finding needs a design decision (add a `Severity: blocking` entry to `planning/QUESTIONS.md`), a required stack preview check failed, or this is the last review round and findings remain.
 
-Then the sections **Findings** (each `blocker`, `major`, or `minor`, with evidence and rule ID), **Checked** (checks log, UI tests log, code read, previews/visual checks, handover risks disposed of), and **Sign-off Brief** (concise human summary for `scripts/run-plan.sh signoff`).
+Then the sections **Findings** (each `blocker`, `major`, or `minor`, with evidence and `<spec>/<ID>`), **Checked** (checks log, UI tests log, code read, previews/visual checks, handover risks disposed of), and **Sign-off Brief** (concise human summary for `scripts/run-plan.sh signoff`).
 
 ## Spec Arbiter
 
@@ -143,7 +143,7 @@ Output your report directly as your final response. First line must be exactly `
 
 - When **`VERDICT: resolved`**:
   - `## Question`: question ID and title.
-  - `## Citation`: exact file path(s) and rule ID(s) (or `planning/run/design-brief.md` / `DECISIONS.md` excerpt), quoted verbatim.
+  - `## Citation`: exact file path(s) and `<spec>/<ID>` citation(s) (or `planning/run/design-brief.md` / `DECISIONS.md` excerpt), quoted verbatim.
   - `## Answer`: concise 1–3 sentence instruction telling the agent how to apply the cited rule.
 - When **`VERDICT: needs-human`**:
   - `## Question`: question ID and title.

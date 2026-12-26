@@ -78,7 +78,7 @@ stacks/<name>/
 | `scripts/test.sh [--build-only]` | `xcodebuild test` / `build-for-testing` | `./gradlew testDebugUnitTest` / `compileDebugUnitTestKotlin` | `bun test` / `bun run typecheck` | `go test ./...` / `pytest` / `go test -c` |
 | `scripts/ui-test.sh [--build-only]` | `xcodebuild test` (XCUIAutomation) | Robolectric Compose UI tests (`--instrumented` for emulator/device) | Playwright (`--build-only`, `--only`, `--changed`; no-op until configured) | N/A |
 | `defaultDeniedShellCommands` | `xcodebuild *`, `swift test *` | `./gradlew *`, `gradle *`, `adb *` | `bun test *`, `npm test *`, `pnpm test *`, `npx tsc *`, `npx eslint *`, `npx vitest *`, `npx playwright *` | `go test *`, `pytest *`, `cargo test *` |
-| Tester defect marker (`automation.md`) | `withKnownIssue` / `XCTExpectFailure` | `@Ignore("KNOWN: R4")` / `@Disabled(...)` | `test.failing("KNOWN: R4 — ...")` | `t.Skip("KNOWN: R4")` / `@pytest.mark.xfail` |
+| Tester defect marker (`automation.md`) | `withKnownIssue` / `XCTExpectFailure` | `@Ignore("KNOWN: engine/R4")` / `@Disabled(...)` | `test.failing("KNOWN: engine/R4 — ...")` | `t.Skip("KNOWN: engine/R4")` / `@pytest.mark.xfail` |
 | Reviewer visual check (`automation.md`) | Xcode `RenderPreview` | N/A (manual QA / optional screenshot tests) | N/A (manual QA / Playwright / optional screenshots) | N/A |
 | `reviewPreflight` | `pgrep -x Xcode` | None (`""`) | None (`""`) | None (`""`) |
 | Recommended MCPs (`stack.json`) | `sosumi`, Xcode plugin | `context7` | `context7` | `context7` |

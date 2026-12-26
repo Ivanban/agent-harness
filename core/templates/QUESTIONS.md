@@ -8,7 +8,7 @@ Format:
 ## Q<task or next number> — <short title>
 - **Severity:** blocking | wording
 - **Source:** <role / task ID>
-- **Spec:** <file> (<rule ID>)
+- **Spec:** <spec>/<ID>
 - **Problem:** <what is ambiguous, contradictory, or misworded>
 - **Proposed wording:** <exact replacement text for the spec>
 ```

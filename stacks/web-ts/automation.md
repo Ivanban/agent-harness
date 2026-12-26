@@ -11,7 +11,7 @@ Stack-specific additions to `.harness/core/docs/AUTOMATION.md` for `web-ts` proj
 
 ## Executor and Tester
 
-- **Tester defect marking:** Mark failing code defects with `test.failing("KNOWN: <rule-id> — <short reason>", ...)` (Bun test / Vitest) + the spec rule ID — never alter expected values to match buggy code.
+- **Tester defect marking:** Mark failing code defects with `test.failing("KNOWN: <spec>/<ID> — <short reason>", ...)` (Bun test / Vitest) — never alter expected values to match buggy code.
 - **Tester compile check:** Run `scripts/test.sh --build-only` (which typechecks test files via `tsc --noEmit` without executing assertions) for unit tests, and `scripts/ui-test.sh --build-only` for Playwright E2E tests.
 - **Tester UI test inspection:** For `Verification: ui-test` tasks, read component files to inspect accessible roles, labels, and shared `data-testid` constants so Playwright selectors are accurate on the first pass; still derive all expected behaviors and assertions strictly from the spec.
 - **Executor `To verify`:** Leave `N/A` unless `docs/web-rules.md` configures a project visual/screenshot check; manual visual, map, and responsive spot-checks surface in the Reviewer's Sign-off Brief (or QA file).
