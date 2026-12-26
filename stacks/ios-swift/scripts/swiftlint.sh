@@ -2,6 +2,7 @@
 # Reusable iOS SwiftLint runner:
 # - runs SwiftLint (--strict) layering swiftlint-base.yml + project .swiftlint.yml
 # - bans swiftlint:disable escape hatches
+# - checks SwiftUI View bodies for heavy let preambles and inline closure bindings (SW11)
 # - verifies Swift Testing (no XCTest) in SWIFTLINT_TEST_DIRS
 # - enforces 400-line limit on PREVIEW_SUPPORT_PATH (SW6)
 #
@@ -41,6 +42,17 @@ if [ -n "${SWIFTLINT_SOURCE_DIRS:-}" ]; then
         printf '%s\n' "$disables" | while IFS=: read -r file line _; do
             echo "$REPO_ROOT/$file:$line:1: error: Do not use swiftlint:disable; fix the violation instead."
         done
+        status=1
+    fi
+fi
+
+# Keep SwiftUI View bodies thin (SW11): max 3 top-level bindings, no local closure bindings.
+if [ -n "${SWIFTLINT_SOURCE_DIRS:-}" ]; then
+    if command -v python3 >/dev/null 2>&1; then
+        # shellcheck disable=SC2086
+        python3 -I "$STACK_DIR/scripts/check-view-body.py" $SWIFTLINT_SOURCE_DIRS || status=1
+    else
+        echo "error: python3 is required for check-view-body.py." >&2
         status=1
     fi
 fi
