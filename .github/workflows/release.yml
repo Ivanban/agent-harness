@@ -121,13 +121,13 @@ jobs:
   build-windows:
     name: Build Windows (x86_64)
     needs: test
-    runs-on: windows-latest
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@v7
       - name: Setup Swift
         uses: SwiftyLab/setup-swift@latest
         with:
-          swift-version: "6.0"
+          swift-version: "6.3"
       - name: Stamp version
         shell: pwsh
         run: |
@@ -149,15 +149,38 @@ jobs:
       - name: Package zips with Swift runtime DLLs
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           $BinDir = (swift build --package-path cli -c release --show-bin-path).Trim()
-          $RuntimeDirs = @()
+          $RuntimeDirs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+
           if ($env:SDKROOT) {
-            $Candidate = Join-Path (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $env:SDKROOT))) "Runtimes"
-            if (Test-Path $Candidate) {
-              $RuntimeDirs += Get-ChildItem -Path $Candidate -Recurse -Directory -Filter "bin" | Select-Object -ExpandProperty FullName
+            $Dir = $env:SDKROOT
+            while ($Dir -and (Split-Path -Parent $Dir)) {
+              $Candidate = Join-Path $Dir "Runtimes"
+              if (Test-Path $Candidate) {
+                Get-ChildItem -Path $Candidate -Recurse -Directory -Filter "bin" | ForEach-Object {
+                  [void]$RuntimeDirs.Add($_.FullName)
+                }
+                break
+              }
+              $Parent = Split-Path -Parent $Dir
+              if ($Parent -eq $Dir) { break }
+              $Dir = $Parent
             }
           }
+
+          foreach ($PathEntry in ($env:PATH -split ";")) {
+            if ($PathEntry -and ($PathEntry -match "Swift.*Runtimes.*bin") -and (Test-Path $PathEntry)) {
+              [void]$RuntimeDirs.Add($PathEntry.TrimEnd("\"))
+            }
+          }
+
+          Write-Host "Swift runtime DLL directories: $($RuntimeDirs -join ', ')"
+          if ($RuntimeDirs.Count -eq 0) {
+            throw "Could not locate Swift runtime DLL directory (SDKROOT=$env:SDKROOT)"
+          }
+
           foreach ($Tool in @("harness", "harness-web", "harness-android")) {
             $Stage = Join-Path "dist" "stage-$Tool"
             New-Item -ItemType Directory -Force -Path $Stage | Out-Null
@@ -165,6 +188,12 @@ jobs:
             Get-ChildItem -Path $BinDir -Filter "*.dll" -ErrorAction SilentlyContinue | Copy-Item -Destination $Stage
             foreach ($RDir in $RuntimeDirs) {
               Get-ChildItem -Path $RDir -Filter "*.dll" -ErrorAction SilentlyContinue | Copy-Item -Destination $Stage
+            }
+            if (-not (Test-Path (Join-Path $Stage "swiftCore.dll"))) {
+              throw "swiftCore.dll missing from staged package for $Tool"
+            }
+            if ($Tool -eq "harness") {
+              & (Join-Path $Stage "harness.exe") --version
             }
             Compress-Archive -Path "$Stage\*" -DestinationPath "dist\$Tool-windows-x86_64.zip" -Force
             Remove-Item -Recurse -Force $Stage

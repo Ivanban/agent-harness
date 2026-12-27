@@ -37,7 +37,8 @@ public enum PlatformUtils {
         defer { CloseHandle(handle) }
         var exitCode: DWORD = 0
         if GetExitCodeProcess(handle, &exitCode) {
-            return exitCode == DWORD(STILL_ACTIVE)
+            let stillActive: DWORD = 259 // Win32 STILL_ACTIVE (STATUS_PENDING = 0x103)
+            return exitCode == stillActive
         }
         return false
         #else

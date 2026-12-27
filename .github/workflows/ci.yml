@@ -31,3 +31,20 @@ jobs:
         run: |
           swift build --product harness
           swift test
+
+  build-windows:
+    name: Swift Build (Windows)
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup Swift
+        uses: SwiftyLab/setup-swift@latest
+        with:
+          swift-version: "6.3"
+      - name: Build Windows CLI binaries
+        shell: pwsh
+        working-directory: cli
+        run: |
+          swift build --product harness
+          swift build --product harness-web
+          swift build --product harness-android
