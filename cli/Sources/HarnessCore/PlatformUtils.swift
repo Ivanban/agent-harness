@@ -22,11 +22,7 @@ public enum PlatformUtils {
     }
 
     public static func flushStdout() {
-        #if os(Windows)
         _ = fflush(nil)
-        #else
-        _ = fflush(stdout)
-        #endif
     }
     public static func currentPID() -> Int32 {
         ProcessInfo.processInfo.processIdentifier

@@ -123,7 +123,7 @@ public final class RunPlanSession {
         try fm.createDirectory(at: runDir.appendingPathComponent("logs"), withIntermediateDirectories: true)
         try fm.createDirectory(at: arbiterDir, withIntermediateDirectories: true)
         if !fm.fileExists(atPath: statusFile.path) {
-            fm.createFile(atPath: statusFile.path, contents: nil)
+            _ = fm.createFile(atPath: statusFile.path, contents: nil)
         }
     }
 
@@ -188,8 +188,8 @@ public final class RunPlanSession {
     public func updateRunState(stage: String, task: String = "", attempt: Int = 0) {
         guard !runID.isEmpty else { return }
         let prev = FileManager.default.currentDirectoryPath
-        FileManager.default.changeCurrentDirectoryPath(repoRoot.path)
-        defer { FileManager.default.changeCurrentDirectoryPath(prev) }
+        _ = FileManager.default.changeCurrentDirectoryPath(repoRoot.path)
+        defer { _ = FileManager.default.changeCurrentDirectoryPath(prev) }
         _ = try? RunsManager.updateState(
             slug: runID,
             stage: stage,
@@ -223,8 +223,8 @@ public final class RunPlanSession {
         releaseStageLock()
         if !runID.isEmpty {
             let prev = FileManager.default.currentDirectoryPath
-            FileManager.default.changeCurrentDirectoryPath(repoRoot.path)
-            defer { FileManager.default.changeCurrentDirectoryPath(prev) }
+            _ = FileManager.default.changeCurrentDirectoryPath(repoRoot.path)
+            defer { _ = FileManager.default.changeCurrentDirectoryPath(prev) }
             _ = try? RunsManager.updateState(slug: runID, stage: nil, task: nil, attempt: nil, pid: 0)
         }
     }

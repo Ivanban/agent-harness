@@ -153,7 +153,7 @@ public enum TTYIO {
     public static func hasTTY(environment: [String: String]) -> Bool {
         if environment["HARNESS_NON_INTERACTIVE"] == "1" { return false }
         #if os(Windows)
-        return _isatty(_fileno(stdin)) != 0
+        return _isatty(0) != 0
         #else
         let fd = open("/dev/tty", O_RDWR)
         if fd >= 0 {
@@ -286,7 +286,7 @@ public enum AgentRunner {
     ) -> Bool {
         let fm = FileManager.default
         try? fm.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        fm.createFile(atPath: logURL.path, contents: nil)
+        _ = fm.createFile(atPath: logURL.path, contents: nil)
 
         var execName = ""
         var args: [String] = []

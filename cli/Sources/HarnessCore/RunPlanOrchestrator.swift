@@ -25,7 +25,7 @@ public enum RunPlanOrchestrator {
 
         var repoRoot = FileUtilities.resolveRepoRoot(environment: env)
         env["HARNESS_PROJECT_ROOT"] = repoRoot.path
-        FileManager.default.changeCurrentDirectoryPath(repoRoot.path)
+        _ = FileManager.default.changeCurrentDirectoryPath(repoRoot.path)
 
         // Parse global options before subcommand.
         var optRun = ""
@@ -211,7 +211,7 @@ public enum RunPlanOrchestrator {
                         env["HARNESS_BRANCH"] = (entry["branch"] as? String) ?? "auto/\(slug)"
                         repoRoot = wt
                         env["HARNESS_PROJECT_ROOT"] = wt.path
-                        FileManager.default.changeCurrentDirectoryPath(wt.path)
+                        _ = FileManager.default.changeCurrentDirectoryPath(wt.path)
                         break
                     }
                 }

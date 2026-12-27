@@ -173,8 +173,8 @@ struct IntegrationTests {
         _ = try ProcessRunner.git(["commit", "-q", "-m", "init"], cwd: repo)
 
         let prevCwd = fm.currentDirectoryPath
-        fm.changeCurrentDirectoryPath(repo.path)
-        defer { fm.changeCurrentDirectoryPath(prevCwd) }
+        _ = fm.changeCurrentDirectoryPath(repo.path)
+        defer { _ = fm.changeCurrentDirectoryPath(prevCwd) }
 
         // Allocate 2 slots with maxSlots = 2.
         #expect(try RunsManager.ensureRun(slug: "editor", maxSlots: 2, worktreeDir: wtDir.path) == 0)
@@ -290,8 +290,8 @@ struct IntegrationTests {
         runEnv["HARNESS_BIN_DIR"] = binDir
 
         let prevCwd = fm.currentDirectoryPath
-        fm.changeCurrentDirectoryPath(proj.path)
-        defer { fm.changeCurrentDirectoryPath(prevCwd) }
+        _ = fm.changeCurrentDirectoryPath(proj.path)
+        defer { _ = fm.changeCurrentDirectoryPath(prevCwd) }
 
         #expect(try RunPlanOrchestrator.run(arguments: ["plan", "Add hello"], environment: runEnv) == 0)
         #expect(fm.fileExists(atPath: proj.appendingPathComponent("planning/tasks/pending/001-hello.md").path))
