@@ -14,18 +14,19 @@ Contributions are welcome — especially new technology stack packs (`stacks/<na
 3. Test your stack end to end in a temporary directory:
    ```sh
    tmp=$(mktemp -d)
-   (cd "$tmp" && "$PWD/bin/init.sh" --stack <name> && python3 .harness/bin/sync.py --check)
+   (cd "$tmp" && "$PWD/bin/init.sh" --stack <name> && .harness/bin/harness sync --check)
    ```
 
 ## Core changes
 
-- Keep `bin/` and `core/` strictly technology-agnostic (no stack-, framework-, or language-specific names; all stack specifics belong in `stacks/<name>/`).
-- Keep `bin/*.py` on the Python 3 standard library only (zero external `pip` dependencies).
+- Keep `cli/Sources/HarnessCore/` and `core/` strictly technology-agnostic (no stack-, framework-, or language-specific names; all stack specifics belong in `stacks/<name>/` and its companion `harness-<stack>` binary).
+- Keep `cli/Sources/HarnessCore/` free of Apple-only frameworks so `harness`, `harness-web`, and `harness-android` compile cleanly on macOS, Linux (Static Linux SDK), and Windows.
 - Keep `core/AGENTS.md` concise so projects stay comfortably within the 4,000-token base budget.
-- Run the harness self-check before committing:
+- Run the Swift test suite before committing:
   ```sh
-  python3 tests/check-harness.py
+  swift test --package-path cli
   ```
+- Tag releases with `git tag vX.Y.Z && git push origin vX.Y.Z` to trigger `.github/workflows/release.yml` and publish cross-platform binaries.
 
 ## License
 

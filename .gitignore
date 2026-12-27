@@ -1,3 +1,8 @@
 .DS_Store
 __pycache__/
 *.pyc
+cli/.build/
+cli/.swiftpm/
+.build/
+.swiftpm/
+

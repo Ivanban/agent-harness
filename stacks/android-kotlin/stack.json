@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "android-kotlin",
+  "cli": "harness-android",
   "description": "Modern Android / Kotlin / Jetpack Compose app stack",
   "defaultProjectRules": "docs/android-rules.md",
   "defaultProtectedPaths": [

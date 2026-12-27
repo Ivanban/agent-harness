@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "ios-swift",
+  "cli": "harness-ios",
   "description": "Modern iOS / Swift 6 / SwiftUI app stack",
   "defaultProjectRules": "docs/ios-rules.md",
   "defaultProtectedPaths": [

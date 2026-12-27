@@ -1,0 +1,198 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build (dry run when not triggered by tag push)"
+        required: false
+        default: "v0.0.0-dev"
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Verify Swift Tests
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Swift tests
+        working-directory: cli
+        run: swift test
+
+  build-macos:
+    name: Build macOS (${{ matrix.arch }})
+    needs: test
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x86_64]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stamp version
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          fi
+          cat > cli/Sources/HarnessCore/Version.swift <<EOF
+          import Foundation
+
+          public enum HarnessVersion {
+              public static let current = "${TAG}"
+          }
+          EOF
+      - name: Build release binaries
+        working-directory: cli
+        run: |
+          swift build -c release --arch "${{ matrix.arch }}" --product harness
+          swift build -c release --arch "${{ matrix.arch }}" --product harness-ios
+          swift build -c release --arch "${{ matrix.arch }}" --product harness-web
+          swift build -c release --arch "${{ matrix.arch }}" --product harness-android
+      - name: Package tarballs
+        run: |
+          mkdir -p dist
+          BIN_DIR="$(swift build --package-path cli -c release --arch "${{ matrix.arch }}" --show-bin-path)"
+          for tool in harness harness-ios harness-web harness-android; do
+            tar -czf "dist/${tool}-macos-${{ matrix.arch }}.tar.gz" -C "$BIN_DIR" "$tool"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos-${{ matrix.arch }}
+          path: dist/*.tar.gz
+
+  build-linux:
+    name: Build Linux Static (${{ matrix.arch }})
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            sdk: x86_64-swift-linux-musl
+          - arch: aarch64
+            sdk: aarch64-swift-linux-musl
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Swift with Static Linux SDK
+        uses: SwiftyLab/setup-swift@latest
+        with:
+          swift-version: "6.0"
+          sdks: static-linux
+      - name: Stamp version
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          fi
+          cat > cli/Sources/HarnessCore/Version.swift <<EOF
+          import Foundation
+
+          public enum HarnessVersion {
+              public static let current = "${TAG}"
+          }
+          EOF
+      - name: Build static Linux binaries
+        working-directory: cli
+        run: |
+          swift build -c release --swift-sdk "${{ matrix.sdk }}" --product harness
+          swift build -c release --swift-sdk "${{ matrix.sdk }}" --product harness-web
+          swift build -c release --swift-sdk "${{ matrix.sdk }}" --product harness-android
+      - name: Package tarballs
+        run: |
+          mkdir -p dist
+          BIN_DIR="$(swift build --package-path cli -c release --swift-sdk "${{ matrix.sdk }}" --show-bin-path)"
+          for tool in harness harness-web harness-android; do
+            tar -czf "dist/${tool}-linux-${{ matrix.arch }}.tar.gz" -C "$BIN_DIR" "$tool"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux-${{ matrix.arch }}
+          path: dist/*.tar.gz
+
+  build-windows:
+    name: Build Windows (x86_64)
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Swift
+        uses: SwiftyLab/setup-swift@latest
+        with:
+          swift-version: "6.0"
+      - name: Stamp version
+        shell: pwsh
+        run: |
+          $Tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ github.event.inputs.tag }}" } else { "${{ github.ref_name }}" }
+          @"
+          import Foundation
+
+          public enum HarnessVersion {
+              public static let current = "$Tag"
+          }
+          "@ | Set-Content -Encoding UTF8 cli/Sources/HarnessCore/Version.swift
+      - name: Build release binaries
+        shell: pwsh
+        working-directory: cli
+        run: |
+          swift build -c release --product harness
+          swift build -c release --product harness-web
+          swift build -c release --product harness-android
+      - name: Package zips with Swift runtime DLLs
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $BinDir = (swift build --package-path cli -c release --show-bin-path).Trim()
+          $RuntimeDirs = @()
+          if ($env:SDKROOT) {
+            $Candidate = Join-Path (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $env:SDKROOT))) "Runtimes"
+            if (Test-Path $Candidate) {
+              $RuntimeDirs += Get-ChildItem -Path $Candidate -Recurse -Directory -Filter "bin" | Select-Object -ExpandProperty FullName
+            }
+          }
+          foreach ($Tool in @("harness", "harness-web", "harness-android")) {
+            $Stage = Join-Path "dist" "stage-$Tool"
+            New-Item -ItemType Directory -Force -Path $Stage | Out-Null
+            Copy-Item (Join-Path $BinDir "$Tool.exe") $Stage
+            Get-ChildItem -Path $BinDir -Filter "*.dll" -ErrorAction SilentlyContinue | Copy-Item -Destination $Stage
+            foreach ($RDir in $RuntimeDirs) {
+              Get-ChildItem -Path $RDir -Filter "*.dll" -ErrorAction SilentlyContinue | Copy-Item -Destination $Stage
+            }
+            Compress-Archive -Path "$Stage\*" -DestinationPath "dist\$Tool-windows-x86_64.zip" -Force
+            Remove-Item -Recurse -Force $Stage
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows-x86_64
+          path: dist/*.zip
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build-macos, build-linux, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        working-directory: dist
+        run: |
+          sha256sum *.tar.gz *.zip | LC_ALL=C sort > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes

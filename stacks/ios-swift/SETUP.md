@@ -4,10 +4,10 @@ One-time developer setup for any iOS project using the `ios-swift` stack pack.
 
 ## 1. CLI prerequisites
 
-Install the local tools checked by `python3 .harness/bin/doctor.py`:
+Install the local tools checked by `.harness/bin/harness doctor`:
 
 ```sh
-brew install swiftlint jq
+brew install swiftlint
 ```
 
 Make sure Xcode is installed and selected (`xcode-select -p`) and that you have an iOS Simulator runtime matching your project's deployment target. Adjust `IOS_VERSION` / `PREFERRED` in your project's `scripts/test.sh` and the skill list in `scripts/update-skills.sh` if you target a different Xcode/iOS release.
@@ -16,8 +16,8 @@ Make sure Xcode is installed and selected (`xcode-select -p`) and that you have 
 
 Sosumi (`https://sosumi.ai/mcp`) gives Planner, Executor, and Reviewer access to current Apple SDK documentation so agents verify recent APIs instead of guessing.
 
-- `python3 .harness/bin/sync.py` automatically configures Sosumi in `.mcp.json`, `.claude/settings.json`, and `opencode.json`.
-- To opt out in a specific project, add `"disabledMcpServers": ["sosumi"]` to `harness.json` and re-run `sync.py`.
+- `.harness/bin/harness sync` automatically configures Sosumi in `.mcp.json`, `.claude/settings.json`, and `opencode.json`.
+- To opt out in a specific project, add `"disabledMcpServers": ["sosumi"]` to `harness.json` and re-run `.harness/bin/harness sync`.
 
 ## 3. Xcode plugin for Claude Code (required for Reviewer previews)
 
@@ -43,12 +43,12 @@ Re-run `scripts/update-skills.sh` after every Xcode update, review `git diff -- 
 
 To add optional Apple skills (for example `app-intents-specialist` or `swift-concurrency`):
 1. Add the skill name to `skills` in `harness.json` and `SKILLS` in `scripts/update-skills.sh`.
-2. Run `scripts/update-skills.sh` and `python3 .harness/bin/sync.py`.
+2. Run `scripts/update-skills.sh` and `.harness/bin/harness sync`.
 3. Document when tasks should reference it in your project's `docs/ios-rules.md` skill index.
 
 ## 5. Verify your setup
 
 ```sh
-python3 .harness/bin/doctor.py
+.harness/bin/harness doctor
 scripts/check.sh
 ```

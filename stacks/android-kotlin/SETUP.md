@@ -4,11 +4,10 @@ One-time developer setup for any Android project using the `android-kotlin` stac
 
 ## 1. CLI prerequisites
 
-Install the local tools checked by `python3 .harness/bin/doctor.py`:
+Install the local tools checked by `.harness/bin/harness doctor`:
 
 - **JDK 17 or 21** (`java -version` — Android Studio's JBR, Eclipse Temurin, or SDKMAN)
 - **Android SDK** with `ANDROID_HOME` (or `local.properties` `sdk.dir`) configured
-- **`jq`** (`brew install jq` on macOS, `apt install jq` on Ubuntu/Debian) for `scripts/follow-log.sh`
 - **Gradle wrapper (`./gradlew`)** committed at the repository root (executable: `chmod +x gradlew`)
 
 ## 2. Wire static checks in Gradle
@@ -67,16 +66,16 @@ Install the local tools checked by `python3 .harness/bin/doctor.py`:
 
 Context7 (`https://mcp.context7.com/mcp`) gives Planner, Executor, and Reviewer access to up-to-date Kotlin, AndroidX, Material 3, and Jetpack Compose docs so agents verify recent APIs instead of guessing.
 
-- `python3 .harness/bin/sync.py` automatically configures Context7 in `.mcp.json`, `.claude/settings.json`, and `opencode.json`.
-- To opt out in a specific project, add `"disabledMcpServers": ["context7"]` to `harness.json` and re-run `sync.py`.
+- `.harness/bin/harness sync` automatically configures Context7 in `.mcp.json`, `.claude/settings.json`, and `opencode.json`.
+- To opt out in a specific project, add `"disabledMcpServers": ["context7"]` to `harness.json` and re-run `.harness/bin/harness sync`.
 
 ## 5. Optional agent skills
 
-If you install external Android/Compose skills into `.agents/skills/<skill-name>/SKILL.md`, list their names in `skills` in `harness.json`, re-run `python3 .harness/bin/sync.py`, and document when tasks should load them in `docs/android-rules.md`.
+If you install external Android/Compose skills into `.agents/skills/<skill-name>/SKILL.md`, list their names in `skills` in `harness.json`, re-run `.harness/bin/harness sync`, and document when tasks should load them in `docs/android-rules.md`.
 
 ## 6. Verify your setup
 
 ```sh
-python3 .harness/bin/doctor.py
+.harness/bin/harness doctor
 scripts/check.sh
 ```

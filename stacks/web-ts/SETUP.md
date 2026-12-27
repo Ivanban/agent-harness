@@ -4,11 +4,10 @@ One-time developer setup for any TypeScript web project using the `web-ts` stack
 
 ## 1. CLI prerequisites
 
-Install the local tools checked by `python3 .harness/bin/doctor.py`:
+Install the local tools checked by `.harness/bin/harness doctor`:
 
 - **Bun** (`curl -fsSL https://bun.sh/install | bash` — ensure `$HOME/.bun/bin` is on your `PATH`)
 - **Node.js LTS** (`https://nodejs.org/` or `brew install node` — required by Next.js / Playwright tooling)
-- **`jq`** (`brew install jq` on macOS, `apt install jq` on Ubuntu/Debian) for `scripts/follow-log.sh`
 
 ## 2. Wire static checks in `package.json` and `tsconfig.json`
 
@@ -39,8 +38,8 @@ Install the local tools checked by `python3 .harness/bin/doctor.py`:
 
 Context7 (`https://mcp.context7.com/mcp`) gives Planner, Executor, and Reviewer access to up-to-date Next.js, React, Tailwind CSS, Base UI, Zod, and Postgres docs so agents verify recent APIs instead of guessing.
 
-- `python3 .harness/bin/sync.py` automatically configures Context7 in `.mcp.json`, `.claude/settings.json`, and `opencode.json`.
-- To opt out in a specific project, add `"disabledMcpServers": ["context7"]` to `harness.json` and re-run `sync.py`.
+- `.harness/bin/harness sync` automatically configures Context7 in `.mcp.json`, `.claude/settings.json`, and `opencode.json`.
+- To opt out in a specific project, add `"disabledMcpServers": ["context7"]` to `harness.json` and re-run `.harness/bin/harness sync`.
 
 ## 4. Optional Playwright E2E tests (add later when ready)
 
@@ -54,7 +53,7 @@ When you are ready to add Playwright E2E tests:
    bun x playwright install chromium
    ```
 2. Create `playwright.config.ts` (pointing `testDir` at e.g. `./e2e` and configuring `webServer` if tests boot Next.js automatically) and place E2E specs in `e2e/*.spec.ts`.
-3. Add `"e2e/**"` (or your chosen E2E directory) to `testPaths` in `harness.json` so Tester agents are allowed to edit E2E test files, then re-run `python3 .harness/bin/sync.py`.
+3. Add `"e2e/**"` (or your chosen E2E directory) to `testPaths` in `harness.json` so Tester agents are allowed to edit E2E test files, then re-run `.harness/bin/harness sync`.
 4. `scripts/ui-test.sh` supports:
    - `scripts/ui-test.sh --build-only` (typechecks test files via `bun run typecheck` without launching browsers)
    - `scripts/ui-test.sh --only <Suite[,SuiteB]>` (runs matching Playwright spec files)
@@ -70,11 +69,11 @@ The `web-ts` stack uses external skills (not bundled in `.harness/`). Install th
 - **Optional:**
   - `react-best-practices` — optimizing rendering, data fetching, or bundle size
 
-After installing a skill into `.agents/skills/<name>/SKILL.md` (for example with `npx skills add vercel-labs/agent-skills --skill web-design-guidelines vercel-composition-patterns`), list the installed skill names under `"skills"` in `harness.json`, re-run `python3 .harness/bin/sync.py` (which maintains the `.claude/skills -> ../.agents/skills` symlink), and note when tasks should load them in `docs/web-rules.md`.
+After installing a skill into `.agents/skills/<name>/SKILL.md` (for example with `npx skills add vercel-labs/agent-skills --skill web-design-guidelines vercel-composition-patterns`), list the installed skill names under `"skills"` in `harness.json`, re-run `.harness/bin/harness sync` (which maintains the `.claude/skills -> ../.agents/skills` symlink), and note when tasks should load them in `docs/web-rules.md`.
 
 ## 6. Verify your setup
 
 ```sh
-python3 .harness/bin/doctor.py
+.harness/bin/harness doctor
 scripts/check.sh
 ```

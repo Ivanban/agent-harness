@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "web-ts",
+  "cli": "harness-web",
   "description": "TypeScript web stack (Next.js App Router, React, Tailwind CSS, Bun)",
   "defaultProjectRules": "docs/web-rules.md",
   "defaultProtectedPaths": [

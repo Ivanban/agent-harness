@@ -13,7 +13,7 @@ This page mirrors all four views in GitHub-native Mermaid diagrams and tables so
 ```mermaid
 flowchart LR
     subgraph MainStart ["Branch: main"]
-        Setup["0. Setup & Sync<br/>init.sh + sync.py"]
+        Setup["0. Setup & Sync<br/>harness init + harness sync"]
         Design["1. Design (Human)<br/>docs/spec/ + design-brief.md"]
     end
 
@@ -82,7 +82,7 @@ flowchart TD
     QCheck -->|Yes| Arb["Run Spec Arbiter"]
     Arb -->|resolved / answered| Session
     Arb -->|skip / quit| Park["park(): commit QUESTIONS.md,<br/>stash WIP, mark blocked"]
-    QCheck -->|"No (wording logged only)"| Paths{"4. Path Boundary Guard<br/>harness-config.py verify-paths"}
+    QCheck -->|"No (wording logged only)"| Paths{"4. Path Boundary Guard<br/>harness config verify-paths"}
     Paths -->|Forbidden path| Retry["Feedback log -> retry"]
     Paths -->|OK| Handover{"5. '## Handover'<br/>present in task file?"}
     Handover -->|Missing| Retry
@@ -100,7 +100,7 @@ flowchart TD
 
 ## 3. Spec Arbiter & Spec Applier — Question Triage
 
-Whenever an agent logs an issue in `planning/QUESTIONS.md`, `bin/arbiter.py` and `run-plan.sh` separate wording notes from real blockers and filter false blockers silently before interrupting you.
+Whenever an agent logs an issue in `planning/QUESTIONS.md`, `harness arbiter` and `harness run-plan` separate wording notes from real blockers and filter false blockers silently before interrupting you.
 
 ```mermaid
 flowchart TD
@@ -120,7 +120,7 @@ flowchart TD
 
 ## 4. Roles, Guardrails & `Verification:` Modes
 
-Every automated role is constrained twice: **at runtime** (runner permissions/modes where supported) and **post-execution** (`harness-config.py verify-paths` / `arbiter.py verify-tree`, which enforce boundaries identically across every CLI runner).
+Every automated role is constrained twice: **at runtime** (runner permissions/modes where supported) and **post-execution** (`harness config verify-paths` / `harness arbiter verify-tree`, which enforce boundaries identically across every CLI runner).
 
 | Role | Config (`automation.env`) | Recommended Tier | Allowed Tools / Writes | Hard-Denied / Never Does | Enforcement Layer |
 |---|---|---|---|---|---|
@@ -129,7 +129,7 @@ Every automated role is constrained twice: **at runtime** (runner permissions/mo
 | **Executor** | `EXECUTOR_RUNNER` / `EXECUTOR_MODEL` → `ESCALATION_*` | Fast or mid-tier coding | Listed source files, task `## Handover`, `QUESTIONS.md`, `scripts/build.sh` | No `git commit/push/reset/log/show`; denied `docs/spec/**`, `.harness/**`, `scripts/**`, `done/**`, `PLAN.md`, raw build tools | Runner config + `verify-paths executor` |
 | **Tester** | `TESTER_RUNNER` / `TESTER_MODEL` → `ESCALATION_*` | Mid-tier / strong coding *(avoid flash/small, esp. for UI tests)* | ONLY `testPaths`, active task file, `QUESTIONS.md`, `scripts/test.sh --build-only` / `ui-test.sh --build-only` | Default-deny edit (`*`); never runs tests (the script does), never edits production code, never reads unit function bodies, never alters expected values for bugs | Runner config + `verify-paths tester` |
 | **Reviewer** | `REVIEWER_RUNNER` / `REVIEWER_MODEL` | Strong reasoning / audit (`>=` Executor) | Read, Grep, Glob, Write, Edit, read-only `git diff/log/show` + stack preview/docs MCPs; writes review + `## Sign-off Brief` | Never edits code or specs; reads scripted check/UI-test logs rather than re-running them | Runner settings/mode + `verify-paths planner_reviewer` |
-| **Spec Arbiter** | `ARBITER_RUNNER` / `ARBITER_MODEL` | Strong reasoning | Strictly read-only | No file writes or shell; never invents product decisions | Read-only mode + `arbiter.py verify-tree` |
+| **Spec Arbiter** | `ARBITER_RUNNER` / `ARBITER_MODEL` | Strong reasoning | Strictly read-only | No file writes or shell; never invents product decisions | Read-only mode + `harness arbiter verify-tree` |
 | **Spec Applier** | `ARBITER_RUNNER` / `ARBITER_MODEL` | Strong reasoning | Runs ONLY after human approves `[1..N]`, `[a]`, or `[d]`; applies patch + cleans `QUESTIONS.md` | Shell denied; never edits code, tests, or unapproved files | Spec-editor settings + `commit_approved_changes` |
 | **Verifier** | Human developer | — | Approves plans/options, smoke-tests build, signs off or submits feedback (`signoff`), merges to `main` | — | Final authority |
 
@@ -160,8 +160,8 @@ flowchart LR
     end
 
     subgraph Compiler ["2. Merge & Guard"]
-        Sync["harness-config.py + sync.py<br/>Merges stack.json + harness.json<br/>Verified every check.sh (0 drift)"]
-        Doctor["doctor.py & check.sh<br/>Configured CLI runners, MCPs, skills<br/>+ 4k token budget"]
+        Sync["harness config + harness sync<br/>Merges stack.json + harness.json<br/>Verified every check (0 drift)"]
+        Doctor["harness doctor & harness check<br/>Configured CLI runners, MCPs, skills<br/>+ 4k token budget"]
     end
 
     subgraph Outputs ["3. Generated Configs & Runtime State"]

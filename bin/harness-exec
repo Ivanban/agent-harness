@@ -1,0 +1,208 @@
+#!/bin/sh
+# Minimal zero-dependency bootstrapper for compiled Swift harness binaries.
+# Usage: bin/harness-exec <tool> [args...]
+# Tools: harness | harness-ios | harness-web | harness-android
+#
+# Resolution order:
+#   1. $HARNESS_BIN_DIR/<tool> (explicit override for tests / custom installs)
+#   2. Local source checkout ($HARNESS_DIR/cli/Package.swift or .vendored.json localSource):
+#      builds via `swift build -c release --product <tool>` into user cache keyed by source hash.
+#   3. Tagged GitHub Release (from .harness/.vendored.json `cliVersion` / `ref`):
+#      downloads <tool>-<os>-<arch>.tar.gz, verifies SHA-256 against SHA256SUMS.txt, and caches it.
+
+set -eu
+
+if [ $# -lt 1 ]; then
+    echo "Usage: harness-exec <tool> [args...]" >&2
+    exit 2
+fi
+
+TOOL="$1"
+shift
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+HARNESS_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+export HARNESS_DIR
+
+# 1. Explicit binary directory override (used in tests, CI, or custom installs).
+if [ -n "${HARNESS_BIN_DIR:-}" ] && [ -x "$HARNESS_BIN_DIR/$TOOL" ]; then
+    exec "$HARNESS_BIN_DIR/$TOOL" "$@"
+fi
+
+# Detect OS and architecture.
+OS_RAW="$(uname -s)"
+ARCH_RAW="$(uname -m)"
+case "$OS_RAW" in
+    Darwin) OS="macos" ;;
+    Linux)  OS="linux" ;;
+    *)
+        echo "error: unsupported OS '$OS_RAW' for POSIX harness launcher (use harness.ps1 on Windows)" >&2
+        exit 1
+        ;;
+esac
+
+case "$ARCH_RAW" in
+    arm64|aarch64) ARCH="arm64" ;;
+    x86_64|amd64)  ARCH="x86_64" ;;
+    *)
+        echo "error: unsupported architecture '$ARCH_RAW'" >&2
+        exit 1
+        ;;
+esac
+
+if [ "$OS" = "linux" ] && [ "$ARCH" = "arm64" ]; then
+    TARGET="linux-aarch64"
+else
+    TARGET="${OS}-${ARCH}"
+fi
+
+# User-level binary cache (shared across repos and worktrees, never committed to git).
+if [ -n "${HARNESS_CACHE_DIR:-}" ]; then
+    CACHE_ROOT="$HARNESS_CACHE_DIR"
+elif [ "$OS" = "macos" ]; then
+    CACHE_ROOT="$HOME/Library/Caches/agent-harness"
+else
+    CACHE_ROOT="${XDG_CACHE_HOME:-$HOME/.cache}/agent-harness"
+fi
+
+sha256_file() {
+    if command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" | awk '{print $1}'
+    elif command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    else
+        echo "error: neither shasum nor sha256sum is available" >&2
+        exit 1
+    fi
+}
+
+sha256_stdin() {
+    if command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 | awk '{print $1}'
+    elif command -v sha256sum >/dev/null 2>&1; then
+        sha256sum | awk '{print $1}'
+    else
+        echo "error: neither shasum nor sha256sum is available" >&2
+        exit 1
+    fi
+}
+
+json_string_field() {
+    # Extracts a simple top-level string value from JSON without python3 or jq.
+    file="$1"
+    key="$2"
+    [ -f "$file" ] || return 0
+    sed -n "s/^[[:space:]]*\"${key}\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$file" | head -n 1
+}
+
+build_from_source() {
+    cli_dir="$1"
+    build_config="${HARNESS_BUILD_CONFIG:-release}"
+    if ! command -v swift >/dev/null 2>&1; then
+        echo "error: swift toolchain is required to build $TOOL from local source ($cli_dir)" >&2
+        exit 1
+    fi
+    swift_ver="$(swift --version 2>/dev/null | head -n 1 || echo unknown)"
+    src_hash="$(
+        {
+            printf '%s\n%s\n%s\n' "$swift_ver" "$TARGET" "$build_config"
+            [ -f "$cli_dir/Package.swift" ] && sha256_file "$cli_dir/Package.swift"
+            [ -f "$cli_dir/Package.resolved" ] && sha256_file "$cli_dir/Package.resolved"
+            find "$cli_dir/Sources" -type f -name '*.swift' 2>/dev/null | LC_ALL=C sort | while IFS= read -r f; do
+                printf '%s %s\n' "${f#"$cli_dir/"}" "$(sha256_file "$f")"
+            done
+        } | sha256_stdin | cut -c1-16
+    )"
+    cache_dir="$CACHE_ROOT/dev-${src_hash}/${TARGET}"
+    cached_bin="$cache_dir/$TOOL"
+    if [ -x "$cached_bin" ]; then
+        exec "$cached_bin" "$@"
+    fi
+
+    echo "Building $TOOL ($build_config) from $cli_dir..." >&2
+    swift build --package-path "$cli_dir" -c "$build_config" --product "$TOOL" >&2
+    bin_path="$(swift build --package-path "$cli_dir" -c "$build_config" --show-bin-path)/$TOOL"
+    if [ ! -x "$bin_path" ]; then
+        echo "error: expected built binary at $bin_path" >&2
+        exit 1
+    fi
+    mkdir -p "$cache_dir"
+    tmp_bin="$cache_dir/.${TOOL}.tmp.$$"
+    cp "$bin_path" "$tmp_bin"
+    chmod +x "$tmp_bin"
+    mv -f "$tmp_bin" "$cached_bin"
+    exec "$cached_bin" "$@"
+}
+
+# 2. Local source checkout (developing inside agent-harness itself).
+if [ -f "$HARNESS_DIR/cli/Package.swift" ]; then
+    build_from_source "$HARNESS_DIR/cli" "$@"
+fi
+
+# 3. Vendored .harness/ mode — inspect .vendored.json.
+META="$HARNESS_DIR/.vendored.json"
+LOCAL_SOURCE="$(json_string_field "$META" "localSource")"
+if [ -n "$LOCAL_SOURCE" ] && [ -f "$LOCAL_SOURCE/cli/Package.swift" ]; then
+    build_from_source "$LOCAL_SOURCE/cli" "$@"
+fi
+
+VERSION="${HARNESS_CLI_VERSION:-$(json_string_field "$META" "cliVersion")}"
+if [ -z "$VERSION" ]; then
+    VERSION="$(json_string_field "$META" "ref")"
+fi
+REPO_URL="$(json_string_field "$META" "repo")"
+[ -n "$REPO_URL" ] || REPO_URL="https://github.com/Ivanban/agent-harness.git"
+REPO_BASE="$(printf '%s' "$REPO_URL" | sed 's/\.git$//; s|^git@github\.com:|https://github.com/|')"
+
+if [ -z "$VERSION" ]; then
+    echo "error: could not determine harness release version from $META (set cliVersion or ref to a v* tag)" >&2
+    exit 1
+fi
+
+CACHE_DIR="$CACHE_ROOT/${VERSION}/${TARGET}"
+CACHED_BIN="$CACHE_DIR/$TOOL"
+if [ -x "$CACHED_BIN" ]; then
+    exec "$CACHED_BIN" "$@"
+fi
+
+if ! command -v curl >/dev/null 2>&1; then
+    echo "error: curl is required to download $TOOL ($VERSION)" >&2
+    exit 1
+fi
+
+ARCHIVE="${TOOL}-${TARGET}.tar.gz"
+RELEASE_BASE="${REPO_BASE}/releases/download/${VERSION}"
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/harness-dl.XXXXXX")"
+trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
+
+echo "Downloading $TOOL $VERSION ($TARGET)..." >&2
+if ! curl -fsSL "$RELEASE_BASE/$ARCHIVE" -o "$TMP_DIR/$ARCHIVE"; then
+    echo "error: failed to download $RELEASE_BASE/$ARCHIVE" >&2
+    echo "hint: ensure release tag '$VERSION' exists on $REPO_BASE, or use --local for unreleased builds." >&2
+    exit 1
+fi
+
+if curl -fsSL "$RELEASE_BASE/SHA256SUMS.txt" -o "$TMP_DIR/SHA256SUMS.txt" 2>/dev/null; then
+    expected="$(awk -v f="$ARCHIVE" '$2 == f || $2 == "*" f {print $1; exit}' "$TMP_DIR/SHA256SUMS.txt")"
+    if [ -n "$expected" ]; then
+        actual="$(sha256_file "$TMP_DIR/$ARCHIVE")"
+        if [ "$actual" != "$expected" ]; then
+            echo "error: SHA-256 mismatch for $ARCHIVE (expected $expected, got $actual)" >&2
+            exit 1
+        fi
+    fi
+fi
+
+tar -xzf "$TMP_DIR/$ARCHIVE" -C "$TMP_DIR"
+if [ ! -f "$TMP_DIR/$TOOL" ]; then
+    echo "error: archive $ARCHIVE did not contain executable '$TOOL'" >&2
+    exit 1
+fi
+
+mkdir -p "$CACHE_DIR"
+TMP_BIN="$CACHE_DIR/.${TOOL}.tmp.$$"
+cp "$TMP_DIR/$TOOL" "$TMP_BIN"
+chmod +x "$TMP_BIN"
+mv -f "$TMP_BIN" "$CACHED_BIN"
+
+exec "$CACHED_BIN" "$@"

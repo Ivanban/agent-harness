@@ -670,7 +670,7 @@
               <rect class="node-border" width="182" height="82" rx="10" fill="var(--card)" stroke="var(--chart-4)" stroke-width="1.8" />
               <rect width="182" height="82" rx="10" fill="var(--chart-4)" fill-opacity="0.10" pointer-events="none" />
               <text x="12" y="24" fill="var(--chart-4)" font-size="12" font-weight="700">0. SETUP &amp; SYNC</text>
-              <text x="12" y="44" fill="var(--fg)" font-size="13" font-weight="600">init.sh + sync.py</text>
+              <text x="12" y="44" fill="var(--fg)" font-size="13" font-weight="600">harness init + sync</text>
               <text x="12" y="64" class="mono" fill="var(--muted)" font-size="12">.harness/ &amp; harness.json</text>
             </g>
 
@@ -851,7 +851,7 @@
 
             <rect x="64" y="294" width="322" height="58" rx="9" fill="var(--content)" stroke="var(--chart-4)" stroke-width="1.6" />
             <text x="78" y="316" fill="var(--chart-4)" font-size="12" font-weight="700">4. VERIFY PATH BOUNDARIES</text>
-            <text x="78" y="335" fill="var(--fg)" font-size="12">harness-config.py verify-paths &lt;role&gt; &lt;task&gt;</text>
+            <text x="78" y="335" fill="var(--fg)" font-size="12">harness config verify-paths &lt;role&gt; &lt;task&gt;</text>
 
             <line x1="225" y1="352" x2="225" y2="380" stroke="var(--success)" stroke-width="1.6" marker-end="url(#arr2-ok)" />
 
@@ -898,7 +898,7 @@
         <div class="card diagram-card">
           <div style="margin-bottom: 12px">
             <h2>Spec Arbiter &amp; Spec Applier — Question Resolution</h2>
-            <p class="subtitle">Filters false blockers silently and keeps all product decisions strictly human-approved (<code>bin/arbiter.py</code>).</p>
+            <p class="subtitle">Filters false blockers silently and keeps all product decisions strictly human-approved (<code>harness arbiter</code>).</p>
           </div>
           <svg viewBox="0 0 540 690" style="min-width: 460px" role="img" aria-label="Spec Arbiter and Spec Applier decision flow">
             <defs>
@@ -1053,7 +1053,7 @@
                 <td><strong>Strong reasoning</strong><br/><span class="mono muted" style="font-size: 12px">ARBITER_RUNNER / ARBITER_MODEL</span></td>
                 <td>Strictly read-only. Evaluates 1 blocking question, checks existing specs/brief/DECISIONS, drafts options.</td>
                 <td class="muted">No Write, Edit, or shell. Never modifies any file. Never invents product decisions.</td>
-                <td class="mono muted" style="font-size: 12px">Read-only runner mode<br/>arbiter.py snapshot/verify-tree</td>
+                <td class="mono muted" style="font-size: 12px">Read-only runner mode<br/>harness arbiter verify-tree</td>
               </tr>
               <tr data-runner="plan-audit">
                 <td><strong><span class="dot" style="background: var(--chart-2); margin-right: 6px"></span>Spec Applier</strong></td>
@@ -1105,7 +1105,7 @@
         <div style="margin-bottom: 14px">
           <h2>Vendoring, Config Compilation &amp; Project File Ownership</h2>
           <p class="subtitle">
-            How <code>agent-harness</code> lives inside any consuming project without Git submodules, and what <code>sync.py</code> / <code>check.sh</code> keep locked in sync.
+            How <code>agent-harness</code> lives inside any consuming project without Git submodules, and what <code>harness sync</code> / <code>harness check</code> keep locked in sync.
           </p>
         </div>
 
@@ -1123,7 +1123,7 @@
 
           <rect x="20" y="38" width="276" height="122" rx="10" fill="var(--content)" stroke="var(--chart-4)" stroke-width="1.6" />
           <text x="34" y="60" fill="var(--chart-4)" font-size="12" font-weight="700">VENDORED .harness/</text>
-          <text x="34" y="80" class="mono" fill="var(--fg)" font-size="12">.harness/bin/*.py, init.sh</text>
+          <text x="34" y="80" class="mono" fill="var(--fg)" font-size="12">.harness/bin/harness, init.sh</text>
           <text x="34" y="98" class="mono" fill="var(--fg)" font-size="12">.harness/core/{AGENTS,docs,scripts}</text>
           <text x="34" y="116" class="mono" fill="var(--fg)" font-size="12">.harness/stacks/&lt;active&gt;/</text>
           <text x="34" y="136" class="mono" fill="var(--muted)" font-size="12">.vendored.json (SHA-256 lock)</text>
@@ -1150,14 +1150,14 @@
 
           <rect x="352" y="114" width="222" height="114" rx="10" fill="var(--content)" stroke="var(--primary)" stroke-width="2" />
           <rect x="352" y="114" width="222" height="114" rx="10" fill="var(--primary)" fill-opacity="0.10" />
-          <text x="366" y="138" fill="var(--primary)" font-size="12" font-weight="700">harness-config.py + sync.py</text>
+          <text x="366" y="138" fill="var(--primary)" font-size="12" font-weight="700">harness config + sync</text>
           <text x="366" y="159" fill="var(--fg)" font-size="12">Merges stack.json defaults</text>
           <text x="366" y="176" fill="var(--fg)" font-size="12">+ harness.json overrides.</text>
           <text x="366" y="198" fill="var(--muted)" font-size="12">Verified on every check.sh</text>
-          <text x="366" y="214" class="mono" fill="var(--muted)" font-size="12">(sync.py --check = 0 drift)</text>
+          <text x="366" y="214" class="mono" fill="var(--muted)" font-size="12">(harness sync --check = 0 drift)</text>
 
           <rect x="352" y="264" width="222" height="90" rx="10" fill="var(--content)" stroke="var(--chart-4)" stroke-width="1.6" />
-          <text x="366" y="286" fill="var(--chart-4)" font-size="12" font-weight="700">doctor.py &amp; check.sh</text>
+          <text x="366" y="286" fill="var(--chart-4)" font-size="12" font-weight="700">harness doctor &amp; check</text>
           <text x="366" y="306" fill="var(--fg)" font-size="12">• Checks CLI, MCPs, skills</text>
           <text x="366" y="324" fill="var(--fg)" font-size="12">• 4,000-token context budget</text>
           <text x="366" y="342" fill="var(--fg)" font-size="12">• Integrity vs .vendored.json</text>
@@ -1201,12 +1201,12 @@
         badge: 'STAGE 0 • HARNESS SCRIPT',
         title: 'Setup, Vendoring & Config Sync',
         summary: 'Bootstraps any new or existing repo without Git submodules. Vendors active stacks into .harness/ with SHA-256 checksums and generates all agent configs from harness.json + stack.json.',
-        command: 'init.sh --stack <name|none>  •  scripts/update-harness.sh  •  python3 .harness/bin/doctor.py',
+        command: 'init.sh --stack <name|none>  •  scripts/update-harness.sh  •  .harness/bin/harness doctor',
         runner: 'Shell / Python stdlib (no pip dependencies)',
         inputs: ['harness.json (project manifest)', '.harness/stacks/<name>/stack.json', 'core/AGENTS.md & templates'],
         outputs: ['.harness/.vendored.json', 'AGENTS.md, CLAUDE.md, .mcp.json', '.claude/*.json, opencode.json, .opencode/agents/*.md', 'Thin wrappers in scripts/*.sh'],
-        notes: 'scripts/check.sh runs sync.py --check on every task so generated configs can never drift silently.',
-        files: ['bin/init.sh', 'bin/sync.py', 'bin/update.py', 'bin/harness-config.py', 'bin/doctor.py']
+        notes: 'scripts/check.sh runs harness sync --check on every task so generated configs can never drift silently.',
+        files: ['bin/harness', 'cli/Sources/HarnessCore/InitManager.swift', 'cli/Sources/HarnessCore/SyncEngine.swift', 'cli/Sources/HarnessCore/UpdateManager.swift', 'cli/Sources/HarnessCore/Doctor.swift']
       },
       design: {
         badge: 'STAGE 1 • HUMAN + DESIGN CHAT',
@@ -1257,11 +1257,11 @@
         title: 'Automated Verification & Auto-Commit',
         summary: 'After every agent attempt, run-plan.sh (never the agent) checks questions, file path boundaries, handover presence, sync drift, context budget, build/linters, unit tests, and scoped UI tests — then commits and moves the task to done/.',
         command: 'verify_changed_paths → check.sh [--build-only] → ui-test.sh [--only Suite[,S2]] → git commit',
-        runner: 'Shell + Python (harness-config.py, check.sh)',
+        runner: 'Compiled Swift CLI (harness check / verify-paths)',
         inputs: ['Working tree diff', 'Active task Verification: header'],
         outputs: ['Commit on auto/* moving task to planning/tasks/done/', 'planning/run/status.tsv updated', 'Failure feedback log passed into next retry attempt'],
         notes: 'If MAX_ATTEMPTS + escalation fail (or the runner crashes), notifies human: [Enter] retry, [s] park & skip, [q] park & stop. When 0 pending tasks remain, automatically triggers Review.',
-        files: ['core/scripts/check.sh', 'core/scripts/run-plan.sh (run_task)', 'bin/harness-config.py']
+        files: ['cli/Sources/HarnessCore/CoreCommands.swift', 'cli/Sources/HarnessCore/RunPlan/RunPlanTasks.swift', 'cli/Sources/HarnessCore/HarnessConfig.swift']
       },
       spike: {
         badge: 'GATE • HUMAN CHECKPOINT #4',
@@ -1316,7 +1316,7 @@
         inputs: ['Single blocking question from QUESTIONS.md', 'Active task, design-brief.md, relevant specs & DECISIONS.md section'],
         outputs: ['planning/run/arbiter/<tag>.md', 'VERDICT: resolved → removes false blocker silently & retries agent', 'VERDICT: needs-human → context summary + Option 1..N with exact spec patches'],
         notes: 'Strict librarian boundary: never invents or extrapolates product behavior. Fail-safe parser downgrades resolved to needs-human if Citation/Answer is missing.',
-        files: ['bin/arbiter.py', 'core/scripts/run-plan.sh (run_arbiter_for_question)', 'core/docs/AUTOMATION.md']
+        files: ['cli/Sources/HarnessCore/Arbiter.swift', 'cli/Sources/HarnessCore/RunPlan/RunPlanTasks.swift', 'core/docs/AUTOMATION.md']
       },
       applier: {
         badge: 'SUBSYSTEM • HUMAN + SPEC APPLIER',
@@ -1327,7 +1327,7 @@
         inputs: ['Arbiter report & your selected option / discussion'],
         outputs: ['Targeted commit on docs/spec/ (+ DECISIONS.md for permanent rulings)', 'Answered entry removed from planning/QUESTIONS.md', 'Task resumes keeping existing WIP edits'],
         notes: 'In non-interactive (unattended) runs without a TTY, blocked tasks are automatically parked so independent tasks can still complete.',
-        files: ['core/scripts/run-plan.sh (resolve_question_interactive, apply_spec_option)', 'bin/arbiter.py']
+        files: ['cli/Sources/HarnessCore/RunPlan/RunPlanTasks.swift', 'cli/Sources/HarnessCore/Arbiter.swift']
       },
       answer: {
         badge: 'COMMAND • BATCH SWEEP',
@@ -1338,7 +1338,7 @@
         inputs: ['Open blocking & wording entries in planning/QUESTIONS.md'],
         outputs: ['Committed spec updates & cleaned QUESTIONS.md', 'Prints remaining counts and next step (execute)'],
         notes: 'Wording-only notes never interrupt automated runs; `signoff [a]` also offers to apply them right before merge.',
-        files: ['core/scripts/run-plan.sh (answer)', 'bin/arbiter.py']
+        files: ['cli/Sources/HarnessCore/RunPlanOrchestrator.swift', 'cli/Sources/HarnessCore/Arbiter.swift']
       },
       merge: {
         badge: 'STAGE 6 • HUMAN CHECKPOINT #6',

@@ -66,9 +66,9 @@ stacks/<name>/
 
 ### Skill strategies
 
-- **`bundled`**: Place skills in `stacks/<name>/skills/<skill-name>/SKILL.md`. `bin/sync.py` copies enabled skills into the project's `.agents/skills/` and verifies they stay in sync.
-- **`script`**: Extract skills from a local SDK/tool via a stack script (for example `stacks/ios-swift/scripts/update-skills.sh` pulls Apple's skills from `Xcode.app`). `bin/doctor.py` checks that `.agents/skills/<name>/SKILL.md` exists and prints the script command if missing.
-- **`external`**: Document the install command in `SETUP.md`; `bin/doctor.py` verifies presence in `.agents/skills/<name>/SKILL.md`.
+- **`bundled`**: Place skills in `stacks/<name>/skills/<skill-name>/SKILL.md`. `harness sync` copies enabled skills into the project's `.agents/skills/` and verifies they stay in sync.
+- **`script`**: Extract skills from a local SDK/tool via a stack CLI/script (for example `harness-ios update-skills` / `stacks/ios-swift/scripts/update-skills.sh` pulls Apple's skills from `Xcode.app`). `harness doctor` checks that `.agents/skills/<name>/SKILL.md` exists and prints the script command if missing.
+- **`external`**: Document the install command in `SETUP.md`; `harness doctor` verifies presence in `.agents/skills/<name>/SKILL.md`.
 
 ## Included stacks and recipes
 
