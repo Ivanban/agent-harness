@@ -175,7 +175,7 @@ public enum CoreCommands {
     public static func followLog(logURL: URL, once: Bool = false) throws -> Int32 {
         let fm = FileManager.default
         if !fm.fileExists(atPath: logURL.path) {
-            fputs("error: log file not found: \(logURL.path)\n", stderr)
+            PlatformUtils.writeStderr("error: log file not found: \(logURL.path)\n")
             return 1
         }
         let handle = try FileHandle(forReadingFrom: logURL)
@@ -192,7 +192,7 @@ public enum CoreCommands {
                     let line = String(decoding: lineData, as: UTF8.self)
                     for formatted in formatLogLine(line) {
                         print(formatted)
-                        fflush(stdout)
+                        PlatformUtils.flushStdout()
                     }
                 }
             }

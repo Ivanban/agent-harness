@@ -7,9 +7,27 @@ import Glibc
 import Musl
 #elseif canImport(WinSDK)
 import WinSDK
+#if canImport(ucrt)
+import ucrt
+#endif
 #endif
 
 public enum PlatformUtils {
+    public static func writeStderr(_ message: String) {
+        FileHandle.standardError.write(Data(message.utf8))
+    }
+
+    public static func writeStdout(_ message: String) {
+        FileHandle.standardOutput.write(Data(message.utf8))
+    }
+
+    public static func flushStdout() {
+        #if os(Windows)
+        _ = fflush(nil)
+        #else
+        _ = fflush(stdout)
+        #endif
+    }
     public static func currentPID() -> Int32 {
         ProcessInfo.processInfo.processIdentifier
     }

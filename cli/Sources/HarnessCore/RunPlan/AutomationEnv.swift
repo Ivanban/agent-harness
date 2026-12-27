@@ -7,6 +7,9 @@ import Glibc
 import Musl
 #elseif canImport(WinSDK)
 import WinSDK
+#if canImport(ucrt)
+import ucrt
+#endif
 #endif
 
 /// Loads `scripts/automation.env` with POSIX-compatible quoting and `${VAR:-default}` expansion.
@@ -150,7 +153,7 @@ public enum TTYIO {
     public static func hasTTY(environment: [String: String]) -> Bool {
         if environment["HARNESS_NON_INTERACTIVE"] == "1" { return false }
         #if os(Windows)
-        return isatty(_fileno(stdin)) != 0
+        return _isatty(_fileno(stdin)) != 0
         #else
         let fd = open("/dev/tty", O_RDWR)
         if fd >= 0 {
@@ -163,8 +166,8 @@ public enum TTYIO {
 
     public static func printTTY(_ text: String) {
         #if os(Windows)
-        fputs(text, stdout)
-        fflush(stdout)
+        PlatformUtils.writeStdout(text)
+        PlatformUtils.flushStdout()
         #else
         let fd = open("/dev/tty", O_WRONLY)
         if fd >= 0 {
@@ -176,8 +179,8 @@ public enum TTYIO {
                 }
             }
         } else {
-            fputs(text, stdout)
-            fflush(stdout)
+            PlatformUtils.writeStdout(text)
+            PlatformUtils.flushStdout()
         }
         #endif
     }

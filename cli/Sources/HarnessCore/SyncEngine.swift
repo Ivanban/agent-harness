@@ -331,11 +331,11 @@ public enum SyncEngine {
 
         if checkOnly {
             if !drifted.isEmpty {
-                fputs("error: harness-managed files are out of sync:\n", stderr)
+                PlatformUtils.writeStderr("error: harness-managed files are out of sync:\n")
                 for item in drifted {
-                    fputs("  - \(item)\n", stderr)
+                    PlatformUtils.writeStderr("  - \(item)\n")
                 }
-                fputs("Run: \(cfg.harnessRelDir)/bin/harness sync\n", stderr)
+                PlatformUtils.writeStderr("Run: \(cfg.harnessRelDir)/bin/harness sync\n")
                 return 1
             }
             print("ok: harness-managed files are in sync")
@@ -467,7 +467,7 @@ public enum SyncEngine {
             return true
         }
         if !linkIsSymlink && linkExists && !linkIsDir.boolValue {
-            fputs("error: .claude/skills is a regular file; move or remove it manually before symlinking to ../.agents/skills\n", stderr)
+            PlatformUtils.writeStderr("error: .claude/skills is a regular file; move or remove it manually before symlinking to ../.agents/skills\n")
             return false
         }
 
@@ -483,7 +483,7 @@ public enum SyncEngine {
                 return true
             }
             if !hasAgentsDir {
-                fputs("error: .agents/skills exists but is not a directory; resolve manually before syncing .claude/skills\n", stderr)
+                PlatformUtils.writeStderr("error: .agents/skills exists but is not a directory; resolve manually before syncing .claude/skills\n")
                 return false
             }
 
@@ -523,9 +523,9 @@ public enum SyncEngine {
             }
 
             if !conflicts.isEmpty {
-                fputs("error: cannot replace .claude/skills with symlink -> ../.agents/skills due to conflicting skill(s):\n", stderr)
-                for msg in conflicts { fputs("  - \(msg)\n", stderr) }
-                fputs("Resolve the conflict manually (merge into .agents/skills/ and remove the duplicate from .claude/skills/), then re-run harness sync.\n", stderr)
+                PlatformUtils.writeStderr("error: cannot replace .claude/skills with symlink -> ../.agents/skills due to conflicting skill(s):\n")
+                for msg in conflicts { PlatformUtils.writeStderr("  - \(msg)\n") }
+                PlatformUtils.writeStderr("Resolve the conflict manually (merge into .agents/skills/ and remove the duplicate from .claude/skills/), then re-run harness sync.\n")
                 return false
             }
 

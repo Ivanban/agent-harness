@@ -36,12 +36,12 @@ public enum InitManager {
         if stack != "none" {
             let stackJSON = harnessDir.appendingPathComponent("stacks/\(stack)/stack.json")
             if !fm.fileExists(atPath: stackJSON.path) {
-                fputs("error: unknown stack '\(stack)'. Available stacks:\n", stderr)
+                PlatformUtils.writeStderr("error: unknown stack '\(stack)'. Available stacks:\n")
                 let stacksRoot = harnessDir.appendingPathComponent("stacks")
                 if let dirs = try? fm.contentsOfDirectory(at: stacksRoot, includingPropertiesForKeys: nil) {
                     for d in dirs.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
                         if fm.fileExists(atPath: d.appendingPathComponent("stack.json").path) {
-                            fputs("  - \(d.lastPathComponent)\n", stderr)
+                            PlatformUtils.writeStderr("  - \(d.lastPathComponent)\n")
                         }
                     }
                 }

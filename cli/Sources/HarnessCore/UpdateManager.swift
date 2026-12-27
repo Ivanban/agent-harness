@@ -256,7 +256,7 @@ public enum UpdateManager {
         let fm = FileManager.default
         let harnessDir = projectRoot.appendingPathComponent(".harness")
         if !fm.fileExists(atPath: harnessDir.path) && !PlatformUtils.isSymlink(harnessDir) {
-            fputs("warning: .harness directory is missing\n", stderr)
+            PlatformUtils.writeStderr("warning: .harness directory is missing\n")
             return 1
         }
         if PlatformUtils.isSymlink(harnessDir) {
@@ -368,7 +368,7 @@ public enum UpdateManager {
     public static func exportEdits(projectRoot: URL, destArg: String?) throws -> Int32 {
         let destStr = (destArg?.isEmpty == false ? destArg : ProcessInfo.processInfo.environment["HARNESS_LOCAL_REPO"]) ?? ""
         guard !destStr.isEmpty else {
-            fputs("error: specify a target harness checkout path (--export <dir>) or set HARNESS_LOCAL_REPO.\n", stderr)
+            PlatformUtils.writeStderr("error: specify a target harness checkout path (--export <dir>) or set HARNESS_LOCAL_REPO.\n")
             return 2
         }
         let destRoot = URL(fileURLWithPath: destStr).standardizedFileURL.resolvingSymlinksInPath()
@@ -377,12 +377,12 @@ public enum UpdateManager {
             || fm.fileExists(atPath: destRoot.appendingPathComponent("bin/harness").path))
             && fm.fileExists(atPath: destRoot.appendingPathComponent("core").path)
         guard looksValid else {
-            fputs("error: \(destRoot.path) does not look like an agent-harness checkout\n", stderr)
+            PlatformUtils.writeStderr("error: \(destRoot.path) does not look like an agent-harness checkout\n")
             return 1
         }
         let harnessDir = projectRoot.appendingPathComponent(".harness")
         guard fm.fileExists(atPath: harnessDir.path) else {
-            fputs("error: missing \(harnessDir.path)\n", stderr)
+            PlatformUtils.writeStderr("error: missing \(harnessDir.path)\n")
             return 1
         }
 
@@ -424,10 +424,9 @@ public enum UpdateManager {
         let harnessDir = projectRoot.appendingPathComponent(".harness")
 
         if fm.fileExists(atPath: harnessDir.path) && !PlatformUtils.isSymlink(harnessDir) && fm.fileExists(atPath: harnessDir.appendingPathComponent(".git").path) {
-            fputs(
+            PlatformUtils.writeStderr(
                 "error: .harness is currently a Git submodule. Remove the submodule first:\n"
-                + "  git submodule deinit -f .harness && git rm -f .harness && rm -rf .git/modules/.harness\n",
-                stderr
+                + "  git submodule deinit -f .harness && git rm -f .harness && rm -rf .git/modules/.harness\n"
             )
             return 1
         }
@@ -436,11 +435,11 @@ public enum UpdateManager {
            let existingMeta = try? HarnessConfig.loadJSONObject(at: harnessDir.appendingPathComponent(vendoredMetaFile)) {
             let (mod, add, rem) = diffVendored(harnessDir: harnessDir, meta: existingMeta)
             if !mod.isEmpty || !add.isEmpty || !rem.isEmpty {
-                fputs("error: .harness has unexported local edits:\n", stderr)
-                for p in mod { fputs("  modified: .harness/\(p)\n", stderr) }
-                for p in add { fputs("  added:    .harness/\(p)\n", stderr) }
-                for p in rem { fputs("  removed:  .harness/\(p)\n", stderr) }
-                fputs("Export them first (scripts/update-harness.sh --export <harness-repo>) or re-run with --force to discard them.\n", stderr)
+                PlatformUtils.writeStderr("error: .harness has unexported local edits:\n")
+                for p in mod { PlatformUtils.writeStderr("  modified: .harness/\(p)\n") }
+                for p in add { PlatformUtils.writeStderr("  added:    .harness/\(p)\n") }
+                for p in rem { PlatformUtils.writeStderr("  removed:  .harness/\(p)\n") }
+                PlatformUtils.writeStderr("Export them first (scripts/update-harness.sh --export <harness-repo>) or re-run with --force to discard them.\n")
                 return 1
             }
         }
@@ -462,7 +461,7 @@ public enum UpdateManager {
             localSrc = URL(fileURLWithPath: fromDir).standardizedFileURL.resolvingSymlinksInPath()
         } else if options.local {
             guard let envLocal = ProcessInfo.processInfo.environment["HARNESS_LOCAL_REPO"], !envLocal.isEmpty else {
-                fputs("error: --local requires HARNESS_LOCAL_REPO to be set\n", stderr)
+                PlatformUtils.writeStderr("error: --local requires HARNESS_LOCAL_REPO to be set\n")
                 return 2
             }
             localSrc = URL(fileURLWithPath: envLocal).standardizedFileURL.resolvingSymlinksInPath()
@@ -476,7 +475,7 @@ public enum UpdateManager {
         if let localSrc {
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: localSrc.path, isDirectory: &isDir), isDir.boolValue else {
-                fputs("error: local harness directory not found: \(localSrc.path)\n", stderr)
+                PlatformUtils.writeStderr("error: local harness directory not found: \(localSrc.path)\n")
                 return 1
             }
             let (commit, dirty, originURL) = readGitInfo(srcDir: localSrc)

@@ -144,7 +144,7 @@ public final class RunPlanSession {
         let stamp = df.string(from: Date())
         let line = runID.isEmpty ? "[\(stamp)] \(message)" : "[\(stamp)] [\(runID)] \(message)"
         print(line)
-        fflush(stdout)
+        PlatformUtils.flushStdout()
         let logURL = runDir.appendingPathComponent("run.log")
         let data = Data((line + "\n").utf8)
         if let fh = try? FileHandle(forWritingTo: logURL) {
@@ -159,7 +159,7 @@ public final class RunPlanSession {
     public func notify(title: String, message: String) {
         log("NOTIFY [\(title)] \(message)")
         print("\n=== \(title) ===\n\(message)\n")
-        fflush(stdout)
+        PlatformUtils.flushStdout()
         #if os(macOS)
         if ProcessRunner.findExecutable("osascript", environment: env) != nil {
             let esc: (String) -> String = { $0.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") }
@@ -242,7 +242,7 @@ public final class RunPlanSession {
 
         let res = try ProcessRunner.run(executable: "/bin/sh", arguments: [scriptURL.path], cwd: repoRoot, environment: env)
         if !res.succeeded {
-            fputs("error: slot environment hook failed: \(config.slotEnvScript)\n\(res.stderr)", stderr)
+            PlatformUtils.writeStderr("error: slot environment hook failed: \(config.slotEnvScript)\n\(res.stderr)")
             throw RunPlanStopError(1)
         }
         applyShellExportLines(res.stdout)

@@ -59,11 +59,11 @@ public enum IOSLintRunner {
                 )
                 if code != 0 { status = 1 }
             } catch {
-                fputs("error: failed to run swiftlint: \(error)\n", stderr)
+                PlatformUtils.writeStderr("error: failed to run swiftlint: \(error)\n")
                 status = 1
             }
         } else {
-            fputs("error: SwiftLint is not installed. Install it with 'brew install swiftlint'.\n", stderr)
+            PlatformUtils.writeStderr("error: SwiftLint is not installed. Install it with 'brew install swiftlint'.\n")
             status = 1
         }
 

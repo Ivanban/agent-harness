@@ -214,7 +214,7 @@ struct QAResultsCmd: ParsableCommand {
     mutating func run() throws {
         let url = URL(fileURLWithPath: qaFile)
         guard FileManager.default.fileExists(atPath: url.path) else {
-            fputs("error: QA file not found: \(qaFile)\n", stderr)
+            PlatformUtils.writeStderr("error: QA file not found: \(qaFile)\n")
             throw ExitCode.failure
         }
         let text = try String(contentsOf: url, encoding: .utf8)
@@ -397,7 +397,7 @@ struct ArbiterCmd: ParsableCommand {
             let text = try String(contentsOf: URL(fileURLWithPath: arbiterPath), encoding: .utf8)
             let report = Arbiter.parseReport(text)
             guard let chosen = report.options.first(where: { $0.number == optionNumber }) else {
-                fputs("error: Option \(optionNumber) not found in \(arbiterPath)\n", stderr)
+                PlatformUtils.writeStderr("error: Option \(optionNumber) not found in \(arbiterPath)\n")
                 throw ExitCode.failure
             }
             for (heading, body) in report.sections where !Arbiter.isOptionHeading(heading) {
@@ -477,8 +477,8 @@ struct ArbiterCmd: ParsableCommand {
             let after = try Arbiter.collectDisallowedState(allowGlobs: allow, cwd: cwd)
             let bad = Set(before.keys).union(after.keys).sorted().filter { before[$0] != after[$0] }
             if !bad.isEmpty {
-                fputs("error: modified forbidden path(s) outside allowed boundary:\n", stderr)
-                for p in bad { fputs("  \(p)\n", stderr) }
+                PlatformUtils.writeStderr("error: modified forbidden path(s) outside allowed boundary:\n")
+                for p in bad { PlatformUtils.writeStderr("  \(p)\n") }
                 throw ExitCode.failure
             }
         }

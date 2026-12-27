@@ -198,7 +198,7 @@ public enum Arbiter {
 
     public static func extractResult(logPath: URL, outPath: URL) throws -> Int32 {
         guard FileManager.default.fileExists(atPath: logPath.path) else {
-            fputs("error: log file not found: \(logPath.path)\n", stderr)
+            PlatformUtils.writeStderr("error: log file not found: \(logPath.path)\n")
             return 1
         }
         let rawText = (try? String(contentsOf: logPath, encoding: .utf8)) ?? ""

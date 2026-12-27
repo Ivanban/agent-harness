@@ -142,7 +142,7 @@ struct HarnessIOSCLI: ParsableCommand {
                     print(line)
                 }
             } catch {
-                fputs("error: \(error)\n", stderr)
+                PlatformUtils.writeStderr("error: \(error)\n")
                 throw ExitCode.failure
             }
         }
@@ -167,7 +167,7 @@ struct HarnessIOSCLI: ParsableCommand {
                 )
                 print(out)
             } catch {
-                fputs("error: \(error)\n", stderr)
+                PlatformUtils.writeStderr("error: \(error)\n")
                 throw ExitCode.failure
             }
         }
@@ -212,7 +212,7 @@ struct HarnessIOSCLI: ParsableCommand {
                 )
                 print(msg)
             } catch {
-                fputs("error: \(error)\n", stderr)
+                PlatformUtils.writeStderr("error: \(error)\n")
                 throw ExitCode.failure
             }
         }

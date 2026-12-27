@@ -193,7 +193,7 @@ public enum RunsManager {
                         return false
                     }
                     if !announcedWait {
-                        fputs("Waiting for '\(stage)' lock (held by run '\(holderRun)', pid \(hpid))...\n", stderr)
+                        PlatformUtils.writeStderr("Waiting for '\(stage)' lock (held by run '\(holderRun)', pid \(hpid))...\n")
                         announcedWait = true
                     }
                     Thread.sleep(forTimeInterval: 0.5)
@@ -312,7 +312,7 @@ public enum RunsManager {
         let myPID = PlatformUtils.currentPID()
 
         guard try acquireLock(commonDir: commonDir, stage: "meta", ownerPID: myPID, runID: slug, timeout: 30.0) else {
-            fputs("error: timed out waiting for slot metadata lock\n", stderr)
+            PlatformUtils.writeStderr("error: timed out waiting for slot metadata lock\n")
             return 1
         }
         defer { try? releaseLock(commonDir: commonDir, stage: "meta", ownerPID: myPID) }
@@ -332,7 +332,7 @@ public enum RunsManager {
                 let curBranch = (try? ProcessRunner.git(["rev-parse", "--abbrev-ref", "HEAD"], cwd: wt, check: false))?.stdout.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 if curBranch != branch {
                     if isTreeDirty(repoDir: wt) {
-                        fputs("error: slot \(slotKey) (\(wt.path)) has uncommitted changes on \(curBranch)\n", stderr)
+                        PlatformUtils.writeStderr("error: slot \(slotKey) (\(wt.path)) has uncommitted changes on \(curBranch)\n")
                         return 1
                     }
                     _ = try ProcessRunner.git(["checkout", "-q", branch], cwd: wt, check: true)
@@ -361,11 +361,10 @@ public enum RunsManager {
                 guard let run = slots[k]?["run"] as? String, !run.isEmpty else { return nil }
                 return "\(run) (slot \(k))"
             }.joined(separator: ", ")
-            fputs(
+            PlatformUtils.writeStderr(
                 "error: all \(effectiveMax) worktree slot(s) are in use (\(active)). "
                 + "Finish and merge one (`scripts/run-plan.sh merge <slug>`), clean one (`scripts/run-plan.sh clean <slug>`), "
-                + "or raise HARNESS_MAX_SLOTS.\n",
-                stderr
+                + "or raise HARNESS_MAX_SLOTS.\n"
             )
             return 1
         }
@@ -384,7 +383,7 @@ public enum RunsManager {
 
         if wtExists && isDir.boolValue && registered.contains(wt.path) {
             if isTreeDirty(repoDir: wt) {
-                fputs("error: free slot \(slotIdx) (\(wt.path)) has uncommitted changes. Inspect or run git status there.\n", stderr)
+                PlatformUtils.writeStderr("error: free slot \(slotIdx) (\(wt.path)) has uncommitted changes. Inspect or run git status there.\n")
                 return 1
             }
             if branchExists(repoDir: mainRoot, branch: branch) {
@@ -394,7 +393,7 @@ public enum RunsManager {
             }
         } else {
             if wtExists {
-                fputs("error: directory \(wt.path) already exists but is not a registered git worktree.\n", stderr)
+                PlatformUtils.writeStderr("error: directory \(wt.path) already exists but is not a registered git worktree.\n")
                 return 1
             }
             try fm.createDirectory(at: wtBase, withIntermediateDirectories: true)
@@ -465,7 +464,7 @@ public enum RunsManager {
                 return 0
             }
         }
-        fputs("error: no active run named '\(slug)'. Run `scripts/run-plan.sh status` to see active runs.\n", stderr)
+        PlatformUtils.writeStderr("error: no active run named '\(slug)'. Run `scripts/run-plan.sh status` to see active runs.\n")
         return 1
     }
 
@@ -734,7 +733,7 @@ public enum RunsManager {
         var slotKey = ""
 
         guard try acquireLock(commonDir: commonDir, stage: "meta", ownerPID: myPID, runID: slug, timeout: 30.0) else {
-            fputs("error: timed out waiting for slot metadata lock\n", stderr)
+            PlatformUtils.writeStderr("error: timed out waiting for slot metadata lock\n")
             return 1
         }
         do {
@@ -743,7 +742,7 @@ public enum RunsManager {
             let slots = (slotsDoc["slots"] as? [String: [String: Any]]) ?? [:]
             guard let found = slots.first(where: { ($0.value["run"] as? String) == slug }),
                   let wtStr = found.value["path"] as? String else {
-                fputs("error: no active run named '\(slug)'.\n", stderr)
+                PlatformUtils.writeStderr("error: no active run named '\(slug)'.\n")
                 return 1
             }
             slotKey = found.key
@@ -753,33 +752,33 @@ public enum RunsManager {
             let mainBranch = try ProcessRunner.git(["rev-parse", "--abbrev-ref", "HEAD"], cwd: mainRoot, check: true)
                 .stdout.trimmingCharacters(in: .whitespacesAndNewlines)
             if mainBranch != baseBranch {
-                fputs("error: main checkout (\(mainRoot.path)) is on '\(mainBranch)', expected '\(baseBranch)'. Switch to \(baseBranch) first.\n", stderr)
+                PlatformUtils.writeStderr("error: main checkout (\(mainRoot.path)) is on '\(mainBranch)', expected '\(baseBranch)'. Switch to \(baseBranch) first.\n")
                 return 1
             }
             if isTreeDirty(repoDir: mainRoot) {
-                fputs("error: main checkout (\(mainRoot.path)) has uncommitted changes. Commit or stash first.\n", stderr)
+                PlatformUtils.writeStderr("error: main checkout (\(mainRoot.path)) has uncommitted changes. Commit or stash first.\n")
                 return 1
             }
             if isTreeDirty(repoDir: wt) {
-                fputs("error: run '\(slug)' worktree (\(wt.path)) has uncommitted changes.\n", stderr)
+                PlatformUtils.writeStderr("error: run '\(slug)' worktree (\(wt.path)) has uncommitted changes.\n")
                 return 1
             }
 
             let pending = countPendingTasks(wt: wt, slug: slug)
             if pending > 0 {
-                fputs("error: run '\(slug)' still has \(pending) pending task(s). Finish them before merging.\n", stderr)
+                PlatformUtils.writeStderr("error: run '\(slug)' still has \(pending) pending task(s). Finish them before merging.\n")
                 return 1
             }
             let (bq, wq) = countQuestions(wt: wt, slug: slug)
             if bq > 0 {
-                fputs("error: run '\(slug)' has \(bq) open blocking question(s). Run: scripts/run-plan.sh --run \(slug) answer\n", stderr)
+                PlatformUtils.writeStderr("error: run '\(slug)' has \(bq) open blocking question(s). Run: scripts/run-plan.sh --run \(slug) answer\n")
                 return 1
             }
 
             let (revFile, verdict) = latestReviewVerdict(wt: wt, branch: branch)
             if !allowUnreviewed && verdict != "pass" {
                 let detail = revFile.isEmpty ? "no review found" : "\(revFile) (VERDICT: \(verdict))"
-                fputs("error: run '\(slug)' has not passed review (\(detail)). Run `scripts/run-plan.sh --run \(slug) review` or pass --allow-unreviewed.\n", stderr)
+                PlatformUtils.writeStderr("error: run '\(slug)' has not passed review (\(detail)). Run `scripts/run-plan.sh --run \(slug) review` or pass --allow-unreviewed.\n")
                 return 1
             }
             if wq > 0 {
@@ -789,12 +788,11 @@ public enum RunsManager {
             let mergeRes = try ProcessRunner.git(["merge", "--no-ff", "-m", "Merge run \(slug) (\(branch))", branch], cwd: mainRoot, check: false)
             if !mergeRes.succeeded {
                 _ = try? ProcessRunner.git(["merge", "--abort"], cwd: mainRoot, check: false)
-                fputs(
+                PlatformUtils.writeStderr(
                     "error: merge conflict merging \(branch) into \(baseBranch).\n"
                     + "Resolve in the worktree first:\n"
                     + "  cd \(wt.path) && git merge \(baseBranch)\n"
-                    + "Then re-run: scripts/run-plan.sh merge \(slug)\n",
-                    stderr
+                    + "Then re-run: scripts/run-plan.sh merge \(slug)\n"
                 )
                 return 1
             }
@@ -807,7 +805,7 @@ public enum RunsManager {
                 print("Running post-merge scripts/check.sh on main...")
                 let code = try ProcessRunner.runPassthrough(executable: checkSh.path, cwd: mainRoot)
                 if code != 0 {
-                    fputs("error: post-merge scripts/check.sh failed on main. Fix on main or revert the merge; slot \(slotKey) (\(branch)) was left intact.\n", stderr)
+                    PlatformUtils.writeStderr("error: post-merge scripts/check.sh failed on main. Fix on main or revert the merge; slot \(slotKey) (\(branch)) was left intact.\n")
                     return 1
                 }
             }
@@ -818,14 +816,14 @@ public enum RunsManager {
                 print("Running post-merge scripts/ui-test.sh --changed HEAD~1 on main...")
                 let code = try ProcessRunner.runPassthrough(executable: uiSh.path, arguments: ["--changed", "HEAD~1"], cwd: mainRoot)
                 if code != 0 {
-                    fputs("error: post-merge UI tests failed on main. Fix on main or revert the merge; slot \(slotKey) (\(branch)) was left intact.\n", stderr)
+                    PlatformUtils.writeStderr("error: post-merge UI tests failed on main. Fix on main or revert the merge; slot \(slotKey) (\(branch)) was left intact.\n")
                     return 1
                 }
             }
         }
 
         guard try acquireLock(commonDir: commonDir, stage: "meta", ownerPID: myPID, runID: slug, timeout: 30.0) else {
-            fputs("error: merged, but the slot is still held. Release it: scripts/run-plan.sh clean \(slug)\n", stderr)
+            PlatformUtils.writeStderr("error: merged, but the slot is still held. Release it: scripts/run-plan.sh clean \(slug)\n")
             return 1
         }
         defer { try? releaseLock(commonDir: commonDir, stage: "meta", ownerPID: myPID) }
@@ -865,7 +863,7 @@ public enum RunsManager {
         let (mainRoot, commonDir) = try getRepoTopology()
         let myPID = PlatformUtils.currentPID()
         guard try acquireLock(commonDir: commonDir, stage: "meta", ownerPID: myPID, runID: slug, timeout: 30.0) else {
-            fputs("error: timed out waiting for slot metadata lock\n", stderr)
+            PlatformUtils.writeStderr("error: timed out waiting for slot metadata lock\n")
             return 1
         }
         defer { try? releaseLock(commonDir: commonDir, stage: "meta", ownerPID: myPID) }
@@ -874,7 +872,7 @@ public enum RunsManager {
         let slots = (slotsDoc["slots"] as? [String: [String: Any]]) ?? [:]
         guard let found = slots.first(where: { ($0.value["run"] as? String) == slug }),
               let wtStr = found.value["path"] as? String else {
-            fputs("error: no active run named '\(slug)'.\n", stderr)
+            PlatformUtils.writeStderr("error: no active run named '\(slug)'.\n")
             return 1
         }
         let slotKey = found.key
@@ -883,13 +881,13 @@ public enum RunsManager {
         let baseBranch = defaultBaseBranch(mainRoot: mainRoot)
 
         if !force && isTreeDirty(repoDir: wt) {
-            fputs("error: run '\(slug)' (\(wt.path)) has uncommitted changes. Commit/stash or pass --force.\n", stderr)
+            PlatformUtils.writeStderr("error: run '\(slug)' (\(wt.path)) has uncommitted changes. Commit/stash or pass --force.\n")
             return 1
         }
         if !force && branchExists(repoDir: mainRoot, branch: branch) {
             let merged = (try? ProcessRunner.git(["merge-base", "--is-ancestor", branch, baseBranch], cwd: mainRoot, check: false).succeeded) ?? false
             if !merged {
-                fputs("error: branch '\(branch)' is not merged into '\(baseBranch)'. Merge it first (`scripts/run-plan.sh merge \(slug)`) or pass --force to discard it.\n", stderr)
+                PlatformUtils.writeStderr("error: branch '\(branch)' is not merged into '\(baseBranch)'. Merge it first (`scripts/run-plan.sh merge \(slug)`) or pass --force to discard it.\n")
                 return 1
             }
         }

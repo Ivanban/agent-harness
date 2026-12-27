@@ -35,19 +35,19 @@ public enum RunPlanOrchestrator {
         while idx < arguments.count {
             let arg = arguments[idx]
             if arg == "--run" {
-                guard idx + 1 < arguments.count else { fputs("error: --run requires a slug\n", stderr); return 1 }
+                guard idx + 1 < arguments.count else { PlatformUtils.writeStderr("error: --run requires a slug\n"); return 1 }
                 optRun = arguments[idx + 1]; idx += 2
             } else if arg.hasPrefix("--run=") {
                 optRun = String(arg.dropFirst("--run=".count)); idx += 1
             } else if arg == "--non-interactive" {
                 env["HARNESS_NON_INTERACTIVE"] = "1"; idx += 1
             } else if arg == "--brief" {
-                guard idx + 1 < arguments.count else { fputs("error: --brief requires a file path\n", stderr); return 1 }
+                guard idx + 1 < arguments.count else { PlatformUtils.writeStderr("error: --brief requires a file path\n"); return 1 }
                 optBrief = arguments[idx + 1]; idx += 2
             } else if arg.hasPrefix("--brief=") {
                 optBrief = String(arg.dropFirst("--brief=".count)); idx += 1
             } else if arg == "--base" {
-                guard idx + 1 < arguments.count else { fputs("error: --base requires a git ref\n", stderr); return 1 }
+                guard idx + 1 < arguments.count else { PlatformUtils.writeStderr("error: --base requires a git ref\n"); return 1 }
                 optBase = arguments[idx + 1]; idx += 2
             } else if arg.hasPrefix("--base=") {
                 optBase = String(arg.dropFirst("--base=".count)); idx += 1
@@ -83,7 +83,7 @@ public enum RunPlanOrchestrator {
         case "merge":
             let slug = (!rest.isEmpty && !rest[0].hasPrefix("-")) ? rest.removeFirst() : optRun
             guard !slug.isEmpty else {
-                fputs("Usage: scripts/run-plan.sh merge <slug> [--no-checks] [--allow-unreviewed] [--delete-worktree]\n", stderr)
+                PlatformUtils.writeStderr("Usage: scripts/run-plan.sh merge <slug> [--no-checks] [--allow-unreviewed] [--delete-worktree]\n")
                 return 1
             }
             return try RunsManager.merge(
@@ -95,7 +95,7 @@ public enum RunPlanOrchestrator {
         case "clean":
             let slug = (!rest.isEmpty && !rest[0].hasPrefix("-")) ? rest.removeFirst() : optRun
             guard !slug.isEmpty else {
-                fputs("Usage: scripts/run-plan.sh clean <slug> [--delete-worktree] [--force]\n", stderr)
+                PlatformUtils.writeStderr("Usage: scripts/run-plan.sh clean <slug> [--delete-worktree] [--force]\n")
                 return 1
             }
             return try RunsManager.clean(
@@ -165,14 +165,14 @@ public enum RunPlanOrchestrator {
             let slots = (slotsDoc["slots"] as? [String: [String: Any]]) ?? [:]
             guard let found = slots.first(where: { ($0.value["run"] as? String) == optRun }),
                   let wtPath = found.value["path"] as? String else {
-                fputs("error: failed to locate worktree for run '\(optRun)'\n", stderr)
+                PlatformUtils.writeStderr("error: failed to locate worktree for run '\(optRun)'\n")
                 return 1
             }
             let wtURL = URL(fileURLWithPath: wtPath).standardizedFileURL.resolvingSymlinksInPath()
             if !optBrief.isEmpty {
                 let briefSrc = URL(fileURLWithPath: optBrief)
                 guard FileManager.default.fileExists(atPath: briefSrc.path) else {
-                    fputs("error: design brief not found: \(optBrief)\n", stderr)
+                    PlatformUtils.writeStderr("error: design brief not found: \(optBrief)\n")
                     return 1
                 }
                 let briefDst = wtURL.appendingPathComponent("planning/run/design-brief.md")
@@ -220,7 +220,7 @@ public enum RunPlanOrchestrator {
 
         let autoEnvURL = repoRoot.appendingPathComponent("scripts/automation.env")
         guard FileManager.default.fileExists(atPath: autoEnvURL.path) else {
-            fputs("error: missing scripts/automation.env\n", stderr)
+            PlatformUtils.writeStderr("error: missing scripts/automation.env\n")
             return 1
         }
         env = AutomationEnvLoader.load(fileURL: autoEnvURL, baseEnv: env)

@@ -20,9 +20,11 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - name: Run Swift tests
+      - name: Build and run Swift tests
         working-directory: cli
-        run: swift test
+        run: |
+          swift build --product harness
+          swift test
 
   build-macos:
     name: Build macOS (${{ matrix.arch }})
@@ -69,7 +71,7 @@ jobs:
   build-linux:
     name: Build Linux Static (${{ matrix.arch }})
     needs: test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -176,7 +178,7 @@ jobs:
     name: Publish GitHub Release
     needs: [build-macos, build-linux, build-windows]
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Download all artifacts
         uses: actions/download-artifact@v4
