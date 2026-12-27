@@ -97,6 +97,7 @@ json_string_field() {
 
 build_from_source() {
     cli_dir="$1"
+    shift
     build_config="${HARNESS_BUILD_CONFIG:-release}"
     if ! command -v swift >/dev/null 2>&1; then
         echo "error: swift toolchain is required to build $TOOL from local source ($cli_dir)" >&2

@@ -45,11 +45,18 @@ struct InitCmd: ParsableCommand {
     @Option(name: .long, help: "Harness git ref (branch, tag, or SHA).")
     var ref: String = HarnessConfig.defaultRef
 
+    @Flag(name: .long, help: "Pin ref in harness.json and vendor from upstream release.")
+    var pin: Bool = false
+
     @Option(name: .long, help: "Source harness checkout directory (defaults to HARNESS_DIR or repo root).")
     var harnessDir: String?
 
+    @Argument(help: "Target project directory (defaults to current directory).")
+    var targetDir: String?
+
     mutating func run() throws {
-        let projectRoot = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        let projectRoot = targetDir.map { URL(fileURLWithPath: $0).standardizedFileURL }
+            ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         let hDir = harnessDir.map { URL(fileURLWithPath: $0) }
             ?? HarnessConfig.findHarnessDir(projectRoot: projectRoot)
         let rc = try InitManager.run(options: .init(
@@ -57,6 +64,7 @@ struct InitCmd: ParsableCommand {
             projectName: name,
             repo: repo,
             ref: ref,
+            pin: pin,
             harnessDir: hDir,
             projectRoot: projectRoot
         ))

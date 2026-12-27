@@ -6,6 +6,7 @@ public enum InitManager {
         public var projectName: String?
         public var repo: String = HarnessConfig.defaultRepo
         public var ref: String = HarnessConfig.defaultRef
+        public var pin: Bool = false
         public var harnessDir: URL
         public var projectRoot: URL
 
@@ -14,6 +15,7 @@ public enum InitManager {
             projectName: String? = nil,
             repo: String = HarnessConfig.defaultRepo,
             ref: String = HarnessConfig.defaultRef,
+            pin: Bool = false,
             harnessDir: URL,
             projectRoot: URL
         ) {
@@ -21,6 +23,7 @@ public enum InitManager {
             self.projectName = projectName
             self.repo = repo
             self.ref = ref
+            self.pin = pin
             self.harnessDir = harnessDir
             self.projectRoot = projectRoot
         }
@@ -29,6 +32,7 @@ public enum InitManager {
     public static func run(options: Options) throws -> Int32 {
         let fm = FileManager.default
         let projectRoot = options.projectRoot.standardizedFileURL.resolvingSymlinksInPath()
+        try fm.createDirectory(at: projectRoot, withIntermediateDirectories: true)
         let harnessDir = options.harnessDir.standardizedFileURL.resolvingSymlinksInPath()
         let stack = options.stack
         let projectName = (options.projectName?.isEmpty == false ? options.projectName! : projectRoot.lastPathComponent)
@@ -333,12 +337,14 @@ public enum InitManager {
 
         // 7. Vendor .harness/ if not already present
         if firstAdoption {
+            let vendorFromUpstream = options.pin || options.ref.hasPrefix("v")
             let rc = try UpdateManager.update(
                 options: .init(
                     project: projectRoot.path,
                     repo: options.repo,
                     ref: options.ref,
-                    fromDir: harnessDir.path,
+                    pin: options.pin,
+                    fromDir: vendorFromUpstream ? nil : harnessDir.path,
                     noSync: true,
                     noDoctor: true
                 ),
