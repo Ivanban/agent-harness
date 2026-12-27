@@ -10,7 +10,7 @@ jobs:
     name: Swift Test (macOS)
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build and run Swift tests
         working-directory: cli
         run: |
@@ -21,7 +21,7 @@ jobs:
     name: Swift Test (Linux)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Setup Swift
         uses: SwiftyLab/setup-swift@latest
         with:

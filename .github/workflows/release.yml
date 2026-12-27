@@ -19,7 +19,7 @@ jobs:
     name: Verify Swift Tests
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build and run Swift tests
         working-directory: cli
         run: |
@@ -35,7 +35,7 @@ jobs:
       matrix:
         arch: [arm64, x86_64]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Stamp version
         run: |
           TAG="${GITHUB_REF_NAME}"
@@ -63,7 +63,7 @@ jobs:
           for tool in harness harness-ios harness-web harness-android; do
             tar -czf "dist/${tool}-macos-${{ matrix.arch }}.tar.gz" -C "$BIN_DIR" "$tool"
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist-macos-${{ matrix.arch }}
           path: dist/*.tar.gz
@@ -81,7 +81,7 @@ jobs:
           - arch: aarch64
             sdk: aarch64-swift-linux-musl
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Setup Swift with Static Linux SDK
         uses: SwiftyLab/setup-swift@latest
         with:
@@ -113,7 +113,7 @@ jobs:
           for tool in harness harness-web harness-android; do
             tar -czf "dist/${tool}-linux-${{ matrix.arch }}.tar.gz" -C "$BIN_DIR" "$tool"
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist-linux-${{ matrix.arch }}
           path: dist/*.tar.gz
@@ -123,7 +123,7 @@ jobs:
     needs: test
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Setup Swift
         uses: SwiftyLab/setup-swift@latest
         with:
@@ -169,7 +169,7 @@ jobs:
             Compress-Archive -Path "$Stage\*" -DestinationPath "dist\$Tool-windows-x86_64.zip" -Force
             Remove-Item -Recurse -Force $Stage
           }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist-windows-x86_64
           path: dist/*.zip
@@ -181,7 +181,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
