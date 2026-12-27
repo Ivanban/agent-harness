@@ -15,27 +15,14 @@ permissions:
   contents: write
 
 jobs:
-  test:
-    name: Verify Swift Tests
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v7
-      - name: Build and run Swift tests
-        working-directory: cli
-        run: |
-          swift build --product harness
-          swift test
-
   build-macos:
-    name: Build macOS (${{ matrix.arch }})
-    needs: test
+    name: Test & Build macOS (arm64)
     runs-on: macos-15
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [arm64, x86_64]
     steps:
       - uses: actions/checkout@v7
+      - name: Run Swift tests
+        working-directory: cli
+        run: swift test
       - name: Stamp version
         run: |
           TAG="${GITHUB_REF_NAME}"
@@ -52,25 +39,24 @@ jobs:
       - name: Build release binaries
         working-directory: cli
         run: |
-          swift build -c release --arch "${{ matrix.arch }}" --product harness
-          swift build -c release --arch "${{ matrix.arch }}" --product harness-ios
-          swift build -c release --arch "${{ matrix.arch }}" --product harness-web
-          swift build -c release --arch "${{ matrix.arch }}" --product harness-android
+          swift build -c release --arch arm64 --product harness
+          swift build -c release --arch arm64 --product harness-ios
+          swift build -c release --arch arm64 --product harness-web
+          swift build -c release --arch arm64 --product harness-android
       - name: Package tarballs
         run: |
           mkdir -p dist
-          BIN_DIR="$(swift build --package-path cli -c release --arch "${{ matrix.arch }}" --show-bin-path)"
+          BIN_DIR="$(swift build --package-path cli -c release --arch arm64 --show-bin-path)"
           for tool in harness harness-ios harness-web harness-android; do
-            tar -czf "dist/${tool}-macos-${{ matrix.arch }}.tar.gz" -C "$BIN_DIR" "$tool"
+            tar -czf "dist/${tool}-macos-arm64.tar.gz" -C "$BIN_DIR" "$tool"
           done
       - uses: actions/upload-artifact@v7
         with:
-          name: dist-macos-${{ matrix.arch }}
+          name: dist-macos-arm64
           path: dist/*.tar.gz
 
   build-linux:
     name: Build Linux Static (${{ matrix.arch }})
-    needs: test
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -120,7 +106,6 @@ jobs:
 
   build-windows:
     name: Build Windows (x86_64)
-    needs: test
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v7
