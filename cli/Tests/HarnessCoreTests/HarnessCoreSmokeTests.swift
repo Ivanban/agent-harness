@@ -99,6 +99,85 @@ struct HarnessCoreTests {
         #expect(CoreCommands.formatLogLine("plain log line") == ["plain log line"])
     }
 
+    @Test func terminalStyleColorPolicyAndFormatting() {
+        #expect(TerminalStyle.shouldUseColor(isTTY: true, environment: [:]) == true)
+        #expect(TerminalStyle.shouldUseColor(isTTY: false, environment: [:]) == false)
+        #expect(TerminalStyle.shouldUseColor(isTTY: true, environment: ["NO_COLOR": "1"]) == false)
+        #expect(TerminalStyle.shouldUseColor(isTTY: true, environment: ["TERM": "dumb"]) == false)
+        #expect(TerminalStyle.shouldUseColor(isTTY: false, environment: ["CLICOLOR_FORCE": "1"]) == true)
+        #expect(TerminalStyle.shouldUseColor(isTTY: false, environment: ["FORCE_COLOR": "1"]) == true)
+        #expect(TerminalStyle.shouldUseColor(isTTY: true, environment: ["CLICOLOR": "0"]) == false)
+        #expect(TerminalStyle.shouldUseColor(isTTY: false, environment: ["NO_COLOR": "1", "CLICOLOR_FORCE": "1"]) == false)
+
+        let plain = TerminalStyle.formatOrchestratorLog(timestamp: "12:34:56", runID: "auth", message: "Task 001 done", color: false)
+        #expect(plain == "[12:34:56] [auth] Task 001 done")
+
+        let styled = TerminalStyle.formatOrchestratorLog(timestamp: "12:34:56", runID: "auth", message: "Task 001 done", color: true)
+        #expect(styled.contains("\u{001B}["))
+        #expect(styled.contains("[12:34:56]"))
+        #expect(styled.contains("[auth]"))
+        #expect(styled.contains("Task 001 done"))
+
+        let parsedPlain = TerminalStyle.formatPlainLogLine("[12:34:56] [auth] Review failed", color: true)
+        #expect(parsedPlain.contains(TerminalStyle.redCode))
+        #expect(parsedPlain.contains("Review failed"))
+    }
+
+    @Test func followLogRichEventsAndLatestDiscovery() throws {
+        let initLine = #"{"type":"system","subtype":"init","model":"claude-sonnet-4-6"}"#
+        #expect(CoreCommands.formatLogLine(initLine) == ["● session started (claude-sonnet-4-6)"])
+
+        let errResult = #"{"type":"user","message":{"content":[{"type":"tool_result","is_error":true,"content":"Exit code 1: compile failed"}]}}"#
+        let errOut = CoreCommands.formatLogLine(errResult, color: true)
+        #expect(errOut.count == 1)
+        #expect(errOut[0].contains("✗ tool error:"))
+        #expect(errOut[0].contains("compile failed"))
+        #expect(errOut[0].contains(TerminalStyle.redCode))
+
+        let geminiTool = #"{"type":"tool_use","tool_name":"Edit","parameters":{"file_path":"Sources/App.swift"}}"#
+        let geminiColored = CoreCommands.formatLogLine(geminiTool, color: true)
+        #expect(geminiColored.count == 1)
+        #expect(geminiColored[0].contains(TerminalStyle.yellowCode))
+        #expect(geminiColored[0].contains("Sources/App.swift"))
+
+        let resultWithStats = #"{"type":"result","subtype":"success","result":"Shipped","duration_ms":12500,"total_cost_usd":0.14}"#
+        let statsOut = CoreCommands.formatLogLine(resultWithStats, color: true)
+        #expect(statsOut.count == 1)
+        #expect(statsOut[0].contains("✓ DONE (success):"))
+        #expect(statsOut[0].contains("12.5s"))
+        #expect(statsOut[0].contains("$0.14"))
+
+        let multiline = #"{"type":"assistant","message":{"content":[{"type":"text","text":"Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6"}]}}"#
+        let compact = CoreCommands.formatLogLine(multiline, color: false, verbose: false)
+        #expect(compact.count == 4)
+        #expect(compact[3].contains("+2 more lines"))
+        let full = CoreCommands.formatLogLine(multiline, color: false, verbose: true)
+        #expect(full.count == 6)
+
+        // Verify latestLogFile picks the newest .log file and ignores non-.log files.
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("latest-log-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tmp) }
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let older = tmp.appendingPathComponent("plan.log")
+        let newer = tmp.appendingPathComponent("task-001.log")
+        let ignored = tmp.appendingPathComponent("notes.txt")
+        try "old\n".write(to: older, atomically: true, encoding: .utf8)
+        try "new\n".write(to: newer, atomically: true, encoding: .utf8)
+        try "txt\n".write(to: ignored, atomically: true, encoding: .utf8)
+
+        let t1 = Date(timeIntervalSince1970: 1_700_000_000)
+        let t2 = Date(timeIntervalSince1970: 1_700_000_100)
+        let t3 = Date(timeIntervalSince1970: 1_700_000_200)
+        try fm.setAttributes([.modificationDate: t1], ofItemAtPath: older.path)
+        try fm.setAttributes([.modificationDate: t2], ofItemAtPath: newer.path)
+        try fm.setAttributes([.modificationDate: t3], ofItemAtPath: ignored.path)
+
+        #expect(CoreCommands.latestLogFile(in: tmp)?.lastPathComponent == "task-001.log")
+        #expect(try CoreCommands.followLatestLog(logsDir: tmp, once: true, color: false) == 0)
+    }
+
     @Test func sha256MatchesKnownVector() {
         #expect(SHA256.hex(string: "abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
         #expect(SHA256.hex(string: "") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")

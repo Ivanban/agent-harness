@@ -661,15 +661,79 @@ struct CleanRunCmd: ParsableCommand {
 struct FollowLogCmd: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "follow-log",
-        abstract: "Follow an agent log live, formatting stream-json and plain-text output."
+        abstract: "Follow agent logs live, formatting stream-json and plain-text output.",
+        discussion: """
+        Omit <log-file> to watch planning/run/logs/ and automatically switch to the
+        newest active log file as each phase or task begins. Pass --run <slug> to
+        follow a parallel worktree run from the main repository.
+        """
     )
 
-    @Argument var logFile: String
+    @Argument(help: "Log file or logs directory to follow. Omit to auto-follow planning/run/logs/.")
+    var logFile: String?
+
+    @Option(name: .customLong("run"), help: "Follow logs for a specific parallel run slug.")
+    var runSlug: String?
+
     @Flag(name: .long, help: "Format existing contents once and exit instead of following.")
     var once: Bool = false
 
+    @Flag(name: .long, help: "Show full untruncated assistant text and commands.")
+    var verbose: Bool = false
+
+    @Flag(name: .long, help: "Force ANSI color output even when piped.")
+    var color: Bool = false
+
+    @Flag(name: .long, help: "Disable ANSI color output.")
+    var noColor: Bool = false
+
     mutating func run() throws {
-        let rc = try CoreCommands.followLog(logURL: URL(fileURLWithPath: logFile), once: once)
+        let colorOverride: Bool? = noColor ? false : (color ? true : nil)
+        let fm = FileManager.default
+
+        if let logFile, !logFile.isEmpty {
+            let url = URL(fileURLWithPath: logFile)
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+                let rc = try CoreCommands.followLatestLog(
+                    logsDir: url,
+                    displayRoot: FileUtilities.resolveRepoRoot(),
+                    once: once,
+                    color: colorOverride,
+                    verbose: verbose
+                )
+                if rc != 0 { throw ExitCode(rc) }
+                return
+            }
+            let rc = try CoreCommands.followLog(
+                logURL: url,
+                once: once,
+                color: colorOverride,
+                verbose: verbose
+            )
+            if rc != 0 { throw ExitCode(rc) }
+            return
+        }
+
+        let baseRoot: URL
+        if let slug = runSlug, !slug.isEmpty {
+            guard let wt = try RunsManager.worktreeURL(forRun: slug) else {
+                PlatformUtils.writeStderr("error: no active run named '\(slug)'.\n")
+                throw ExitCode(1)
+            }
+            baseRoot = wt
+        } else {
+            baseRoot = FileUtilities.resolveRepoRoot()
+        }
+
+        let logsDir = baseRoot.appendingPathComponent("planning/run/logs")
+        let rc = try CoreCommands.followLatestLog(
+            logsDir: logsDir,
+            displayRoot: baseRoot,
+            once: once,
+            color: colorOverride,
+            verbose: verbose
+        )
         if rc != 0 { throw ExitCode(rc) }
     }
 }

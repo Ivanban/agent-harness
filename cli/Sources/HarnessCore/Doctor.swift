@@ -62,10 +62,15 @@ public enum Doctor {
     ) throws -> Int32 {
         let cfg = try HarnessConfig.loadMerged(projectRoot: projectRoot, harnessDir: harnessDir, environment: environment)
         let fm = FileManager.default
+        let color = TerminalStyle.stdoutColorEnabled(environment: environment)
         var missing = 0
 
+        let okTag = TerminalStyle.green("ok:", enabled: color)
+        let missingTag = TerminalStyle.red("MISSING:", bold: true, enabled: color)
+        let noteTag = TerminalStyle.yellow("note:", enabled: color)
+
         let stackList = cfg.stacks.isEmpty ? "none" : cfg.stacks.joined(separator: ", ")
-        print("Harness doctor: \(cfg.projectName) (stacks: \(stackList))")
+        print(TerminalStyle.bold("Harness doctor: \(cfg.projectName)", enabled: color) + TerminalStyle.gray(" (stacks: \(stackList))", enabled: color))
 
         // 0. Vendored harness provenance
         let metaURL = harnessDir.appendingPathComponent(".vendored.json")
@@ -80,7 +85,7 @@ public enum Doctor {
         }
 
         // 1. Core + Stack CLI prerequisites (Python and jq are no longer required!)
-        print("\n== CLI prerequisites")
+        print("\n" + TerminalStyle.formatSectionHeader("CLI prerequisites", color: color))
         let corePrereqs: [[String: Any]] = [
             ["name": "git", "check": "command -v git", "install": "Install Git"],
         ]
@@ -91,16 +96,16 @@ public enum Doctor {
             let checkCmd = (p["check"] as? String) ?? "command -v \(name)"
             let ok = (try? ProcessRunner.runShell(checkCmd, cwd: projectRoot, environment: environment).succeeded) ?? false
             if ok {
-                print("  ok: \(name)")
+                print("  \(okTag) \(name)")
             } else {
                 let installHint = (p["install"] as? String) ?? "install required tool"
-                print("  MISSING: \(name) -> \(installHint)")
+                print("  \(missingTag) \(name) -> \(installHint)")
                 missing += 1
             }
         }
 
         // 2. Automation agents
-        print("\n== Automation agent CLIs (configured in scripts/automation.env)")
+        print("\n" + TerminalStyle.formatSectionHeader("Automation agent CLIs (configured in scripts/automation.env)", color: color))
         let runnerHints: [String: String] = [
             "claude": "Install Claude Code CLI (`claude`)",
             "opencode": "Install OpenCode CLI (`opencode`)",
@@ -111,41 +116,41 @@ public enum Doctor {
         for (runner, roles) in configuredRunners(projectRoot: projectRoot) {
             let roleList = roles.joined(separator: ", ")
             if runner == "custom" {
-                print("  ok: custom runner configured for \(roleList) (via *_CMD / CUSTOM_AGENT_CMD)")
+                print("  \(okTag) custom runner configured for \(roleList) (via *_CMD / CUSTOM_AGENT_CMD)")
                 continue
             }
             let found = ProcessRunner.findExecutable(runner, environment: environment) != nil
             if found {
-                print("  ok: \(runner) (\(roleList))")
+                print("  \(okTag) \(runner) (\(roleList))")
             } else {
                 let hint = runnerHints[runner] ?? "Install '\(runner)' CLI or update *_RUNNER in scripts/automation.env"
-                print("  note: \(runner) not found in PATH for \(roleList) (\(hint))")
+                print("  \(noteTag) \(runner) not found in PATH for \(roleList) (\(hint))")
             }
         }
 
         // 3. Project contract scripts
-        print("\n== Project contract scripts")
+        print("\n" + TerminalStyle.formatSectionHeader("Project contract scripts", color: color))
         for rel in ["scripts/build.sh", "scripts/test.sh", "scripts/automation.env"] {
             let p = projectRoot.appendingPathComponent(rel)
             if fm.fileExists(atPath: p.path) {
-                print("  ok: \(rel)")
+                print("  \(okTag) \(rel)")
             } else {
-                print("  MISSING: \(rel)")
+                print("  \(missingTag) \(rel)")
                 missing += 1
             }
         }
         let uiTest = projectRoot.appendingPathComponent("scripts/ui-test.sh")
         if fm.fileExists(atPath: uiTest.path) {
             if PlatformUtils.isExecutable(uiTest) {
-                print("  ok: scripts/ui-test.sh (optional UI test runner)")
+                print("  \(okTag) scripts/ui-test.sh (optional UI test runner)")
             } else {
-                print("  MISSING: scripts/ui-test.sh is not executable (run: chmod +x scripts/ui-test.sh)")
+                print("  \(missingTag) scripts/ui-test.sh is not executable (run: chmod +x scripts/ui-test.sh)")
                 missing += 1
             }
         }
 
         // 4. Skills
-        print("\n== Skills (.agents/skills/)")
+        print("\n" + TerminalStyle.formatSectionHeader("Skills (.agents/skills/)", color: color))
         if cfg.skills.isEmpty {
             print("  (none configured in harness.json)")
         } else {
@@ -153,31 +158,33 @@ public enum Doctor {
             for skill in cfg.skills {
                 let skillMD = projectRoot.appendingPathComponent(".agents/skills/\(skill)/SKILL.md")
                 if fm.fileExists(atPath: skillMD.path) {
-                    print("  ok: \(skill)")
+                    print("  \(okTag) \(skill)")
                 } else {
                     let hint = syncHint.map { " (run: \($0))" } ?? ""
-                    print("  MISSING: \(skill)\(hint)")
+                    print("  \(missingTag) \(skill)\(hint)")
                     missing += 1
                 }
             }
         }
 
         // 5. MCP servers
-        print("\n== MCP servers")
+        print("\n" + TerminalStyle.formatSectionHeader("MCP servers", color: color))
         if cfg.mcpServers.isEmpty {
             print("  (none configured)")
         } else {
             let mcpOK = fm.fileExists(atPath: projectRoot.appendingPathComponent(".mcp.json").path)
             for name in cfg.mcpServers.keys.sorted() {
                 let purpose = (cfg.mcpServers[name]?["purpose"] as? String) ?? ""
-                let status = mcpOK ? "configured" : "not synced (run harness sync)"
+                let status = mcpOK
+                    ? TerminalStyle.green("configured", enabled: color)
+                    : TerminalStyle.yellow("not synced (run harness sync)", enabled: color)
                 print("  \(status): \(name)" + (purpose.isEmpty ? "" : " — \(purpose)"))
             }
         }
 
         // 6. Agent plugins
         if !cfg.agentPlugins.isEmpty {
-            print("\n== Recommended agent plugins & IDE setup")
+            print("\n" + TerminalStyle.formatSectionHeader("Recommended agent plugins & IDE setup", color: color))
             for plugin in cfg.agentPlugins {
                 let pName = "\(plugin["name"] ?? "")"
                 let agent = "\(plugin["agent"] ?? "agent")"
@@ -198,16 +205,16 @@ public enum Doctor {
             return fm.fileExists(atPath: p.path) ? "\(cfg.harnessRelDir)/stacks/\(s)/SETUP.md" : nil
         }
         if !setupDocs.isEmpty {
-            print("\n== Stack setup guides")
+            print("\n" + TerminalStyle.formatSectionHeader("Stack setup guides", color: color))
             for doc in setupDocs { print("  \(doc)") }
         }
 
         print("")
         if missing > 0 {
-            print("Doctor finished with \(missing) missing item(s).")
+            print(TerminalStyle.red("Doctor finished with \(missing) missing item(s).", bold: true, enabled: color))
             return 1
         }
-        print("Doctor passed: environment is ready.")
+        print(TerminalStyle.green("Doctor passed: environment is ready.", bold: true, enabled: color))
         return 0
     }
 }

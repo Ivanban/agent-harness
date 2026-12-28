@@ -581,6 +581,23 @@ public enum RunsManager {
         return (rel, "")
     }
 
+    /// Resolves the worktree directory for an active parallel run slug, if present.
+    public static func worktreeURL(forRun slug: String, startDir: URL? = nil) throws -> URL? {
+        try validateSlug(slug)
+        let (mainRoot, commonDir) = try getRepoTopology(startDir: startDir)
+        let slotsDoc = try reconcileSlots(
+            mainRoot: mainRoot,
+            commonDir: commonDir,
+            slotsDoc: loadJSONOrDefault(try slotsPath(commonDir), defaultVal: ["slots": [String: Any]()])
+        )
+        let slots = (slotsDoc["slots"] as? [String: [String: Any]]) ?? [:]
+        guard let found = slots.first(where: { ($0.value["run"] as? String) == slug }),
+              let wtStr = found.value["path"] as? String else {
+            return nil
+        }
+        return URL(fileURLWithPath: wtStr).standardizedFileURL.resolvingSymlinksInPath()
+    }
+
     public static func status() throws -> Int32 {
         let (mainRoot, commonDir) = try getRepoTopology()
         let slotsDoc = try reconcileSlots(mainRoot: mainRoot, commonDir: commonDir, slotsDoc: loadJSONOrDefault(try slotsPath(commonDir), defaultVal: ["slots": [String: Any]()]))
@@ -629,26 +646,57 @@ public enum RunsManager {
             return 0
         }
 
+        let color = TerminalStyle.stdoutColorEnabled()
         let headers = ["RUN", "SLOT", "BRANCH", "STAGE", "PENDING", "BLK/FAIL", "QUESTIONS", "REVIEW", "UPDATED"]
         var widths = headers.map(\.count)
         for r in rows {
             for i in 0..<r.count { widths[i] = max(widths[i], r[i].count) }
         }
 
-        func fmt(_ cols: [String]) -> String {
+        func fmt(_ cols: [String], styler: ((Int, String) -> String)? = nil) -> String {
+            let lastIdx = cols.count - 1
             let line = (0..<cols.count).map { i in
-                cols[i] + String(repeating: " ", count: max(0, widths[i] - cols[i].count))
+                let raw = cols[i]
+                let styled = styler?(i, raw) ?? raw
+                let pad = (i == lastIdx) ? "" : String(repeating: " ", count: max(0, widths[i] - raw.count))
+                return styled + pad
             }.joined(separator: "  ")
-            return line.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+            return line
         }
 
-        print(fmt(headers))
-        print(fmt(widths.map { String(repeating: "-", count: $0) }))
-        for r in rows { print(fmt(r)) }
+        print(fmt(headers) { _, cell in TerminalStyle.bold(cell, enabled: color) })
+        print(fmt(widths.map { String(repeating: "-", count: $0) }) { _, cell in TerminalStyle.gray(cell, enabled: color) })
+        for r in rows {
+            print(fmt(r) { col, cell in
+                guard color else { return cell }
+                switch col {
+                case 0: // RUN
+                    return TerminalStyle.cyan(cell, bold: true, enabled: true)
+                case 3: // STAGE
+                    if cell.hasSuffix(" *") { return TerminalStyle.green(cell, bold: true, enabled: true) }
+                    if cell.contains("fail") { return TerminalStyle.red(cell, bold: true, enabled: true) }
+                    return cell
+                case 5: // BLK/FAIL
+                    if cell != "0/0" { return TerminalStyle.red(cell, bold: true, enabled: true) }
+                    return TerminalStyle.gray(cell, enabled: true)
+                case 6: // QUESTIONS
+                    if !cell.hasPrefix("0b") { return TerminalStyle.yellow(cell, bold: true, enabled: true) }
+                    return TerminalStyle.gray(cell, enabled: true)
+                case 7: // REVIEW
+                    if cell == "pass" { return TerminalStyle.green(cell, bold: true, enabled: true) }
+                    if cell == "-" { return TerminalStyle.gray(cell, enabled: true) }
+                    return TerminalStyle.yellow(cell, bold: true, enabled: true)
+                case 8: // UPDATED
+                    return TerminalStyle.gray(cell, enabled: true)
+                default:
+                    return cell
+                }
+            })
+        }
         if !freeSlots.isEmpty {
-            print("\nWarm free slot(s): \(freeSlots.joined(separator: ", "))  (* = process running)")
+            print("\nWarm free slot(s): \(freeSlots.joined(separator: ", "))  " + TerminalStyle.gray("(* = process running)", enabled: color))
         } else {
-            print("\n(* = process running)")
+            print("\n" + TerminalStyle.gray("(* = process running)", enabled: color))
         }
         return 0
     }

@@ -197,7 +197,10 @@ Write or update the feature spec in `docs/spec/` following `.harness/core/docs/D
 ### 2. Plan
 ```sh
 scripts/run-plan.sh plan "<phase>: <specs, rule IDs, out of scope>"
-# Follow live in another terminal:
+# Follow live in another terminal (auto-switches as each phase/task log starts):
+scripts/follow-log.sh
+# Or target a specific parallel run or file (pass --verbose for full text):
+scripts/follow-log.sh --run <slug>
 scripts/follow-log.sh planning/run/logs/plan.log
 ```
 Planning always stops for your approval: review `planning/PLAN.md` and `planning/tasks/pending/` before running `execute`. If the Planner raises blocking questions, the Spec Arbiter triages them automatically (resolving false blockers from existing specs or offering `[1..N]` / `[c]` Design Chat / `[d]` inline session).

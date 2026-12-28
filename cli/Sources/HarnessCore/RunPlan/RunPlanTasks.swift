@@ -142,11 +142,12 @@ public final class RunPlanSession {
         let df = DateFormatter()
         df.dateFormat = "HH:mm:ss"
         let stamp = df.string(from: Date())
-        let line = runID.isEmpty ? "[\(stamp)] \(message)" : "[\(stamp)] [\(runID)] \(message)"
-        print(line)
+        let plainLine = runID.isEmpty ? "[\(stamp)] \(message)" : "[\(stamp)] [\(runID)] \(message)"
+        let color = TerminalStyle.stdoutColorEnabled(environment: env)
+        print(TerminalStyle.formatOrchestratorLog(timestamp: stamp, runID: runID, message: message, color: color))
         PlatformUtils.flushStdout()
         let logURL = runDir.appendingPathComponent("run.log")
-        let data = Data((line + "\n").utf8)
+        let data = Data((plainLine + "\n").utf8)
         if let fh = try? FileHandle(forWritingTo: logURL) {
             fh.seekToEndOfFile()
             fh.write(data)
@@ -158,7 +159,8 @@ public final class RunPlanSession {
 
     public func notify(title: String, message: String) {
         log("NOTIFY [\(title)] \(message)")
-        print("\n=== \(title) ===\n\(message)\n")
+        let color = TerminalStyle.stdoutColorEnabled(environment: env)
+        print(TerminalStyle.formatNotifyBanner(title: title, message: message, color: color))
         PlatformUtils.flushStdout()
         #if os(macOS)
         if ProcessRunner.findExecutable("osascript", environment: env) != nil {
