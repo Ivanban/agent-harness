@@ -1,5 +1,14 @@
 name: Release
 
+# Linux (static musl) and Windows release binaries are built on GitHub-hosted
+# runners and uploaded to a DRAFT GitHub Release.
+#
+# macOS (arm64) binaries are built locally via `scripts/publish-macos-release.sh <tag>`,
+# which runs `swift test`, builds the macOS arm64 tarballs from the tagged commit,
+# merges SHA256SUMS.txt with the Linux + Windows assets, and publishes the release.
+# (This avoids GitHub's slow/queued macOS hosted runners without exposing a
+# self-hosted runner on a public repository.)
+
 on:
   push:
     tags:
@@ -15,46 +24,6 @@ permissions:
   contents: write
 
 jobs:
-  build-macos:
-    name: Test & Build macOS (arm64)
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v7
-      - name: Run Swift tests
-        working-directory: cli
-        run: swift test
-      - name: Stamp version
-        run: |
-          TAG="${GITHUB_REF_NAME}"
-          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
-            TAG="${{ github.event.inputs.tag }}"
-          fi
-          cat > cli/Sources/HarnessCore/Version.swift <<EOF
-          import Foundation
-
-          public enum HarnessVersion {
-              public static let current = "${TAG}"
-          }
-          EOF
-      - name: Build release binaries
-        working-directory: cli
-        run: |
-          swift build -c release --arch arm64 --product harness
-          swift build -c release --arch arm64 --product harness-ios
-          swift build -c release --arch arm64 --product harness-web
-          swift build -c release --arch arm64 --product harness-android
-      - name: Package tarballs
-        run: |
-          mkdir -p dist
-          BIN_DIR="$(swift build --package-path cli -c release --arch arm64 --show-bin-path)"
-          for tool in harness harness-ios harness-web harness-android; do
-            tar -czf "dist/${tool}-macos-arm64.tar.gz" -C "$BIN_DIR" "$tool"
-          done
-      - uses: actions/upload-artifact@v7
-        with:
-          name: dist-macos-arm64
-          path: dist/*.tar.gz
-
   build-linux:
     name: Build Linux Static (${{ matrix.arch }})
     runs-on: ubuntu-24.04
@@ -188,27 +157,34 @@ jobs:
           name: dist-windows-x86_64
           path: dist/*.zip
 
-  publish:
-    name: Publish GitHub Release
-    needs: [build-macos, build-linux, build-windows]
+  publish-draft:
+    name: Create Draft GitHub Release (Linux + Windows)
+    needs: [build-linux, build-windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     steps:
-      - name: Download all artifacts
+      - name: Download Linux and Windows artifacts
         uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
-      - name: Generate SHA256SUMS.txt
+      - name: Generate initial SHA256SUMS.txt
         working-directory: dist
         run: |
           sha256sum *.tar.gz *.zip | LC_ALL=C sort > SHA256SUMS.txt
           cat SHA256SUMS.txt
-      - name: Create GitHub Release
+      - name: Create or update draft GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" dist/* \
-            --repo "${GITHUB_REPOSITORY}" \
-            --title "${GITHUB_REF_NAME}" \
-            --generate-notes
+          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" dist/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" dist/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --draft \
+              --title "${GITHUB_REF_NAME}" \
+              --generate-notes
+          fi

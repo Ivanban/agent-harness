@@ -26,7 +26,23 @@ Contributions are welcome — especially new technology stack packs (`stacks/<na
   ```sh
   swift test --package-path cli
   ```
-- Tag releases with `git tag vX.Y.Z && git push origin vX.Y.Z` to trigger `.github/workflows/release.yml` and publish cross-platform binaries.
+
+## Cutting a release
+
+Releases use a **hybrid CI + local macOS** pipeline so we get fast Apple Silicon builds without waiting on congested GitHub-hosted macOS runners or exposing a self-hosted runner on a public repository:
+
+1. **Push a version tag** to trigger `.github/workflows/release.yml`, which builds the Linux (`x86_64`, `aarch64` static musl) and Windows (`x86_64`) binaries and uploads them to a **draft** GitHub Release:
+   ```sh
+   git tag vX.Y.Z
+   git push origin vX.Y.Z
+   ```
+2. **Build macOS (`arm64`) locally and publish the release** from an Apple Silicon Mac (requires `swift` and authenticated `gh` CLI):
+   ```sh
+   scripts/publish-macos-release.sh vX.Y.Z
+   ```
+   The script checks out `vX.Y.Z` in an isolated temporary worktree (leaving your working tree untouched), runs `swift test`, stamps `Version.swift`, builds the 4 `macos-arm64` release tarballs, waits for the Linux + Windows GitHub Actions run if it is still finishing, merges a unified `SHA256SUMS.txt` across all platforms, uploads the macOS assets, and flips the draft release to published.
+   - Pass `--keep-draft` to review the release in GitHub before publishing manually.
+   - Pass `--skip-tests` if you already ran the full test suite on the exact tagged commit.
 
 ## License
 

@@ -254,7 +254,7 @@ Review `git diff` and commit the updated `.harness/` snapshot plus any regenerat
 ### Iterating on `agent-harness` locally
 
 1. Edit in your standalone `agent-harness` clone and run `swift test --package-path cli`.
-2. Push a version tag (`git tag vX.Y.Z && git push origin vX.Y.Z`) to trigger GitHub Actions, which compiles and publishes standalone release binaries (`harness`, `harness-ios`, `harness-web`, `harness-android`) for macOS, Linux (static musl), and Windows with `SHA256SUMS.txt`.
+2. Push a version tag (`git tag vX.Y.Z && git push origin vX.Y.Z`) so GitHub Actions builds the Linux (static musl) and Windows binaries into a draft release, then run `scripts/publish-macos-release.sh vX.Y.Z` on an Apple Silicon Mac to build the macOS (`arm64`) binaries, update `SHA256SUMS.txt`, and publish the release (see [`CONTRIBUTING.md`](CONTRIBUTING.md#cutting-a-release)).
 3. Test live inside a consuming project before tagging:
    ```sh
    scripts/update-harness.sh --from /path/to/agent-harness
