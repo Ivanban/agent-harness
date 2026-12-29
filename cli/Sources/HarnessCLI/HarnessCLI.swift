@@ -513,6 +513,7 @@ struct RunsCmd: ParsableCommand {
             SyncSpecs.self,
             Merge.self,
             Clean.self,
+            Prune.self,
         ]
     )
 
@@ -634,6 +635,22 @@ struct RunsCmd: ParsableCommand {
         @Flag(name: .long) var force: Bool = false
         mutating func run() throws {
             let rc = try RunsManager.clean(slug: slug, deleteWorktree: deleteWorktree, force: force)
+            if rc != 0 { throw ExitCode(rc) }
+        }
+    }
+
+    struct Prune: ParsableCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "prune",
+            abstract: "Remove historical merged planning files on main and prune old run archives."
+        )
+        @Flag(name: .long, help: "Preview files that would be removed without deleting them.")
+        var dryRun: Bool = false
+        @Option(name: .long, help: "Number of recent run archives to keep in planning/run/archive/.")
+        var keepArchives: Int = PlanningCleanup.defaultArchiveRetention
+
+        mutating func run() throws {
+            let rc = try RunsManager.prune(dryRun: dryRun, keepArchives: keepArchives)
             if rc != 0 { throw ExitCode(rc) }
         }
     }

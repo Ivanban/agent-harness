@@ -643,4 +643,131 @@ struct IntegrationTests {
         // Cleanup slot.
         #expect(try RunsManager.clean(slug: "auth", deleteWorktree: true, force: true) == 0)
     }
+
+    @Test func mergeCleansUpRunArtifactsAndPruneProtectsActiveRuns() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("cleanup-e2e-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tmp) }
+        let repo = tmp.appendingPathComponent("repo")
+        let wtDir = tmp.appendingPathComponent("wts")
+        try initGitRepo(at: repo)
+
+        // Seed repo with historical merged planning files + a base source file.
+        for dir in [
+            "planning/tasks/done", "planning/tasks/pending", "planning/reviews",
+            "planning/qa", "planning/plans", "planning/questions", "planning/feedback",
+        ] {
+            try fm.createDirectory(at: repo.appendingPathComponent(dir), withIntermediateDirectories: true)
+        }
+        try "planning/run/\n".write(to: repo.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+        try "base\n".write(to: repo.appendingPathComponent("app.txt"), atomically: true, encoding: .utf8)
+        try "# Done 001\n".write(to: repo.appendingPathComponent("planning/tasks/done/001-old.md"), atomically: true, encoding: .utf8)
+        try "VERDICT: pass\n".write(to: repo.appendingPathComponent("planning/reviews/2026-12-01-auto-review-1.md"), atomically: true, encoding: .utf8)
+        try "# Old QA\n".write(to: repo.appendingPathComponent("planning/qa/001-old-spike.md"), atomically: true, encoding: .utf8)
+        try "# Merged Plan\n".write(to: repo.appendingPathComponent("planning/plans/oldrun.md"), atomically: true, encoding: .utf8)
+        try "# Open questions\n".write(to: repo.appendingPathComponent("planning/questions/oldrun.md"), atomically: true, encoding: .utf8)
+        try "# Open questions\n\n## Q1 — Still open\n- Severity: blocking\nNeed answer\n".write(
+            to: repo.appendingPathComponent("planning/questions/still-open.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try "# Feedback\n".write(to: repo.appendingPathComponent("planning/feedback/oldrun.md"), atomically: true, encoding: .utf8)
+        try "# Old single plan\n".write(to: repo.appendingPathComponent("planning/PLAN.md"), atomically: true, encoding: .utf8)
+        try "# Old single feedback\n".write(to: repo.appendingPathComponent("planning/FEEDBACK.md"), atomically: true, encoding: .utf8)
+        try "# Open questions\n".write(to: repo.appendingPathComponent("planning/QUESTIONS.md"), atomically: true, encoding: .utf8)
+        _ = try ProcessRunner.git(["add", "-A"], cwd: repo)
+        _ = try ProcessRunner.git(["commit", "-q", "-m", "initial"], cwd: repo)
+
+        let prevCwd = fm.currentDirectoryPath
+        _ = fm.changeCurrentDirectoryPath(repo.path)
+        defer { _ = fm.changeCurrentDirectoryPath(prevCwd) }
+
+        // 1. Create two parallel runs: `merged` (will merge) and `active` (stays active during prune).
+        #expect(try RunsManager.ensureRun(slug: "merged", maxSlots: 2, worktreeDir: wtDir.path) == 0)
+        #expect(try RunsManager.ensureRun(slug: "active", maxSlots: 2, worktreeDir: wtDir.path) == 0)
+
+        let wtMerged = try #require(try RunsManager.worktreeURL(forRun: "merged", startDir: repo))
+        try "shipped\n".write(to: wtMerged.appendingPathComponent("shipped.txt"), atomically: true, encoding: .utf8)
+        try "# Merged Plan\n".write(to: wtMerged.appendingPathComponent("planning/plans/merged.md"), atomically: true, encoding: .utf8)
+        try "# Open questions\n".write(to: wtMerged.appendingPathComponent("planning/questions/merged.md"), atomically: true, encoding: .utf8)
+        try "# Feedback\n".write(to: wtMerged.appendingPathComponent("planning/feedback/merged.md"), atomically: true, encoding: .utf8)
+        try "# merged-01 — Task\nVerification: spike (planning/qa/merged-01-spike.md)\n".write(
+            to: wtMerged.appendingPathComponent("planning/tasks/done/merged-01-task.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try "# Spike\n".write(to: wtMerged.appendingPathComponent("planning/qa/merged-01-spike.md"), atomically: true, encoding: .utf8)
+        let revRel = "planning/reviews/2026-12-29-merged-review-1.md"
+        try "VERDICT: pass\n\n## Sign-off Brief\nReady.\n".write(to: wtMerged.appendingPathComponent(revRel), atomically: true, encoding: .utf8)
+        try (revRel + "\n").write(to: wtMerged.appendingPathComponent("planning/run/base-auto-merged.review-file"), atomically: true, encoding: .utf8)
+        _ = try ProcessRunner.git(["add", "-A"], cwd: wtMerged)
+        _ = try ProcessRunner.git(["commit", "-q", "-m", "merged work"], cwd: wtMerged)
+
+        // Merge `merged`: real code lands on main, all `merged` planning artifacts are automatically cleaned up!
+        #expect(try RunsManager.merge(slug: "merged", noChecks: true, allowUnreviewed: false, deleteWorktree: false) == 0)
+        #expect(fm.fileExists(atPath: repo.appendingPathComponent("shipped.txt").path))
+        #expect(!fm.fileExists(atPath: repo.appendingPathComponent("planning/plans/merged.md").path))
+        #expect(!fm.fileExists(atPath: repo.appendingPathComponent("planning/questions/merged.md").path))
+        #expect(!fm.fileExists(atPath: repo.appendingPathComponent("planning/feedback/merged.md").path))
+        #expect(!fm.fileExists(atPath: repo.appendingPathComponent("planning/tasks/done/merged-01-task.md").path))
+        #expect(!fm.fileExists(atPath: repo.appendingPathComponent("planning/qa/merged-01-spike.md").path))
+        #expect(!fm.fileExists(atPath: repo.appendingPathComponent(revRel).path))
+
+        // History is still preserved in Git log (side-branch commits require --full-history).
+        let hist = try ProcessRunner.git(["log", "--full-history", "--oneline", "--", "planning/plans/merged.md"], cwd: repo, check: true).stdout
+        #expect(!hist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+        // 2. Seed 12 old archives + test archive retention (keep 10) and cleanRun `.review-file` naming bug fix.
+        let archDir = repo.appendingPathComponent("planning/run/archive")
+        try fm.createDirectory(at: archDir, withIntermediateDirectories: true)
+        for i in 1...12 {
+            let entry = archDir.appendingPathComponent(String(format: "202612%02d-1000-run-%02d", i, i))
+            try fm.createDirectory(at: entry, withIntermediateDirectories: true)
+            let dt = Date(timeIntervalSince1970: 1_700_000_000 + Double(i * 100))
+            try fm.setAttributes([.modificationDate: dt], ofItemAtPath: entry.path)
+        }
+        // Test cleanRun names archive from `base-auto-20261229-1200`, NOT `base-auto-20261229-1200.review-file`.
+        let runDir = repo.appendingPathComponent("planning/run")
+        try "log line\n".write(to: runDir.appendingPathComponent("run.log"), atomically: true, encoding: .utf8)
+        let baseMain = runDir.appendingPathComponent("base-auto-20261229-1200")
+        let baseRevFile = runDir.appendingPathComponent("base-auto-20261229-1200.review-file")
+        try "abc\n".write(to: baseMain, atomically: true, encoding: .utf8)
+        try "planning/reviews/r.md\n".write(to: baseRevFile, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.modificationDate: Date().addingTimeInterval(10)], ofItemAtPath: baseRevFile.path)
+        #expect(try CoreCommands.cleanRun(projectRoot: repo) == 0)
+
+        let remainingArchives = (try fm.contentsOfDirectory(atPath: archDir.path)).sorted()
+        #expect(remainingArchives.count == PlanningCleanup.defaultArchiveRetention)
+        #expect(remainingArchives.contains { $0.hasSuffix("-auto-20261229-1200") })
+        #expect(!remainingArchives.contains { $0.contains(".review-file") })
+
+        // 3. Test historical `prune`: protects active run files, skips questions file with open questions, never auto-commits.
+        let (_, commonDir) = try RunsManager.getRepoTopology(startDir: repo)
+        // Put an `active` file on main to verify active-slug protection.
+        try "# Active Done\n".write(to: repo.appendingPathComponent("planning/tasks/done/active-01-x.md"), atomically: true, encoding: .utf8)
+
+        let dry = try PlanningCleanup.pruneHistoricalPlanning(mainRoot: repo, commonDir: commonDir, dryRun: true)
+        #expect(dry.removedPlanningFiles.contains("planning/tasks/done/001-old.md"))
+        #expect(!dry.removedPlanningFiles.contains("planning/tasks/done/active-01-x.md"))
+        #expect(dry.skippedWithOpenQuestions.contains { $0.contains("still-open.md") })
+        #expect(fm.fileExists(atPath: repo.appendingPathComponent("planning/tasks/done/001-old.md").path))
+
+        let real = try PlanningCleanup.pruneHistoricalPlanning(mainRoot: repo, commonDir: commonDir, dryRun: false)
+        #expect(!fm.fileExists(atPath: repo.appendingPathComponent("planning/tasks/done/001-old.md").path))
+        #expect(!fm.fileExists(atPath: repo.appendingPathComponent("planning/reviews/2026-12-01-auto-review-1.md").path))
+        #expect(!fm.fileExists(atPath: repo.appendingPathComponent("planning/qa/001-old-spike.md").path))
+        #expect(!fm.fileExists(atPath: repo.appendingPathComponent("planning/plans/oldrun.md").path))
+        #expect(!fm.fileExists(atPath: repo.appendingPathComponent("planning/questions/oldrun.md").path))
+        #expect(!fm.fileExists(atPath: repo.appendingPathComponent("planning/feedback/oldrun.md").path))
+        #expect(!fm.fileExists(atPath: repo.appendingPathComponent("planning/PLAN.md").path))
+        #expect(!fm.fileExists(atPath: repo.appendingPathComponent("planning/FEEDBACK.md").path))
+        // Protected items remain untouched:
+        #expect(fm.fileExists(atPath: repo.appendingPathComponent("planning/tasks/done/active-01-x.md").path))
+        #expect(fm.fileExists(atPath: repo.appendingPathComponent("planning/questions/still-open.md").path))
+        #expect(fm.fileExists(atPath: repo.appendingPathComponent("planning/QUESTIONS.md").path))
+        #expect(real.removedPlanningFiles.count == 8)
+
+        // Cleanup remaining slot.
+        #expect(try RunsManager.clean(slug: "active", deleteWorktree: true, force: true) == 0)
+    }
 }

@@ -234,10 +234,13 @@ scripts/run-plan.sh execute
    - *(Legacy/spike mode: if a plan explicitly sets `QA: planning/qa/...` in `planning/PLAN.md`, `scripts/run-plan.sh qa [--resume]` remains available.)*
 
 ### 5. Merge & clean
-Merge `auto/...` into `main`, then archive timings and delete transient logs:
+For parallel runs, `scripts/run-plan.sh merge <slug>` automatically removes the run's ephemeral planning artifacts (`planning/plans/<slug>.md`, `questions/`, `feedback/`, `tasks/done/`, `reviews/`, `qa/`) in a final commit before merging into `main` (keeping 100% of the history in Git while leaving `main` spotless), archives `run.log` (retaining the last 10 in `planning/run/archive/`), and releases the slot.
+
+For single-run mode, merge `auto/...` into `main`, archive timings, and optionally sweep historical planning files on `main`:
 
 ```sh
 scripts/clean-run.sh
+scripts/run-plan.sh prune [--dry-run]
 ```
 
 ---

@@ -13,8 +13,9 @@ public enum RunPlanOrchestrator {
       scripts/run-plan.sh qa [--resume]           Process a plan's structured QA file
       scripts/run-plan.sh status                  Shows all active parallel runs, slots, tasks, and questions
       scripts/run-plan.sh sync-specs [<slug>|--all] [--force]  Syncs committed docs/spec/ from main into run worktree(s)
-      scripts/run-plan.sh merge <slug>            Merges auto/<slug> into main, runs checks, and releases the slot
+      scripts/run-plan.sh merge <slug>            Cleans run planning artifacts, merges auto/<slug> into main, runs checks, releases slot
       scripts/run-plan.sh clean <slug>            Releases a slot (archives logs and deletes branch)
+      scripts/run-plan.sh prune [--dry-run]       Removes historical merged planning files on main and prunes old archives
     """
 
     public static func run(
@@ -109,6 +110,16 @@ public enum RunPlanOrchestrator {
                 deleteWorktree: rest.contains("--delete-worktree"),
                 force: rest.contains("--force")
             )
+        case "prune":
+            let dryRun = rest.contains("--dry-run")
+            var keep = PlanningCleanup.defaultArchiveRetention
+            if let kIdx = rest.firstIndex(of: "--keep-archives"), kIdx + 1 < rest.count, let parsed = Int(rest[kIdx + 1]) {
+                keep = parsed
+            } else if let eq = rest.first(where: { $0.hasPrefix("--keep-archives=") }),
+                      let parsed = Int(eq.dropFirst("--keep-archives=".count)) {
+                keep = parsed
+            }
+            return try RunsManager.prune(dryRun: dryRun, keepArchives: keep)
         default:
             break
         }

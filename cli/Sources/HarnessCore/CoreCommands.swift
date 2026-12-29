@@ -77,9 +77,7 @@ public enum CoreCommands {
             print("You are on \(branch): merge it and switch to main first.")
             return 1
         }
-        let porcelain = try ProcessRunner.git(["status", "--porcelain"], cwd: projectRoot, check: true)
-            .stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !porcelain.isEmpty {
+        if RunsManager.isTreeDirty(repoDir: projectRoot) {
             print("Working tree not clean. Commit or stash first.")
             return 1
         }
@@ -91,9 +89,12 @@ public enum CoreCommands {
             return 0
         }
 
-        // Name archive after most recently modified base-* file, if any.
+        // Name archive after most recently modified base-<branch> file (ignoring `.review*` sidecars).
         let items = (try? fm.contentsOfDirectory(at: runDir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        let baseFiles = items.filter { $0.lastPathComponent.hasPrefix("base-") }.sorted { a, b in
+        let baseFiles = items.filter {
+            let n = $0.lastPathComponent
+            return n.hasPrefix("base-") && !n.contains(".review")
+        }.sorted { a, b in
             let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
             let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
             return da > db
@@ -128,7 +129,16 @@ public enum CoreCommands {
                 try? fm.removeItem(at: item)
             }
         }
+        let prunedArchives = PlanningCleanup.pruneArchives(mainRoot: projectRoot)
+        if !prunedArchives.isEmpty {
+            print("Pruned \(prunedArchives.count) old archive(s) in planning/run/archive/ (keeping last \(PlanningCleanup.defaultArchiveRetention)).")
+        }
         print("Deleted the run logs and state.")
+        if let (mainRoot, commonDir) = try? RunsManager.getRepoTopology(startDir: projectRoot),
+           let preview = try? PlanningCleanup.pruneHistoricalPlanning(mainRoot: mainRoot, commonDir: commonDir, dryRun: true),
+           !preview.removedPlanningFiles.isEmpty {
+            print("Tip: \(preview.removedPlanningFiles.count) merged planning file(s) remain in planning/. Run: scripts/run-plan.sh prune")
+        }
         return 0
     }
 

@@ -747,6 +747,7 @@ public enum RunsManager {
             try? fm.createDirectory(at: archDir, withIntermediateDirectories: true)
             try? fm.moveItem(at: runLog, to: archDir.appendingPathComponent("run.log"))
             archivedPath = archDir
+            _ = PlanningCleanup.pruneArchives(mainRoot: mainRoot)
         }
         for sub in ["logs", "verdicts", "arbiter"] {
             try? fm.removeItem(at: srcRun.appendingPathComponent(sub))
@@ -865,9 +866,17 @@ public enum RunsManager {
                 print("note: \(wq) wording-only spec note(s) remain in run '\(slug)' (proceeding with merge).")
             }
 
+            // Clean up all ephemeral planning artifacts for this slug on auto/<slug> right before merging
+            // so `main` stays spotless while 100% of task/handover/review/QA history remains in branch commits.
+            let (cleanedFiles, didCommitCleanup) = try PlanningCleanup.cleanupRunArtifactsBeforeMerge(worktree: wt, slug: slug)
+
             let mergeRes = try ProcessRunner.git(["merge", "--no-ff", "-m", "Merge run \(slug) (\(branch))", branch], cwd: mainRoot, check: false)
             if !mergeRes.succeeded {
                 _ = try? ProcessRunner.git(["merge", "--abort"], cwd: mainRoot, check: false)
+                if didCommitCleanup {
+                    // Roll back the pre-merge cleanup commit so review/planning artifacts remain intact for retry.
+                    _ = try? ProcessRunner.git(["reset", "--hard", "-q", "HEAD~1"], cwd: wt, check: false)
+                }
                 PlatformUtils.writeStderr(
                     "error: merge conflict merging \(branch) into \(baseBranch).\n"
                     + "Resolve in the worktree first:\n"
@@ -875,6 +884,9 @@ public enum RunsManager {
                     + "Then re-run: scripts/run-plan.sh merge \(slug)\n"
                 )
                 return 1
+            }
+            if !cleanedFiles.isEmpty {
+                print("Cleaned up \(cleanedFiles.count) planning artifact(s) for run '\(slug)' before merge (preserved in Git history).")
             }
             print("Merged \(branch) into \(baseBranch).")
         }
@@ -1018,5 +1030,44 @@ public enum RunsManager {
             PlatformUtils.writeStderr("error: \(err)\n")
             return 1
         }
+    }
+
+    public static func prune(dryRun: Bool, keepArchives: Int = PlanningCleanup.defaultArchiveRetention) throws -> Int32 {
+        let (mainRoot, commonDir) = try getRepoTopology()
+        let report = try PlanningCleanup.pruneHistoricalPlanning(
+            mainRoot: mainRoot,
+            commonDir: commonDir,
+            dryRun: dryRun,
+            archiveKeep: keepArchives
+        )
+
+        let prefix = dryRun ? "[dry-run] Would remove" : "Removed"
+        if report.removedPlanningFiles.isEmpty && report.removedArchives.isEmpty {
+            print("Nothing to prune — planning/ is already clean.")
+        } else {
+            if !report.removedPlanningFiles.isEmpty {
+                print("\(prefix) \(report.removedPlanningFiles.count) historical planning file(s):")
+                let previewLimit = dryRun ? report.removedPlanningFiles.count : min(20, report.removedPlanningFiles.count)
+                for p in report.removedPlanningFiles.prefix(previewLimit) {
+                    print("  - \(p)")
+                }
+                if !dryRun && report.removedPlanningFiles.count > previewLimit {
+                    print("  ... and \(report.removedPlanningFiles.count - previewLimit) more")
+                }
+            }
+            if !report.removedArchives.isEmpty {
+                print("\(prefix) \(report.removedArchives.count) old archive(s) in planning/run/archive/ (keeping last \(max(0, keepArchives))).")
+            }
+            if !dryRun && !report.removedPlanningFiles.isEmpty {
+                print("\nNext: review `git status` and commit the cleanup on \(defaultBaseBranch(mainRoot: mainRoot)).")
+            }
+        }
+        if !report.skippedWithOpenQuestions.isEmpty {
+            print("\nSkipped (still have open questions):")
+            for s in report.skippedWithOpenQuestions {
+                print("  - \(s)")
+            }
+        }
+        return 0
     }
 }
