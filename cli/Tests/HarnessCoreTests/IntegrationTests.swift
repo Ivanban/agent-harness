@@ -304,4 +304,343 @@ struct IntegrationTests {
         let reviews = try fm.contentsOfDirectory(atPath: proj.appendingPathComponent("planning/reviews").path)
         #expect(reviews.count == 1)
     }
+
+    @Test func arbiterParallelChatBriefUsesScopedPathsAndMainSync() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("chat-brief-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tmp) }
+        try initGitRepo(at: tmp)
+
+        let qURL = tmp.appendingPathComponent("planning/questions/billing.md")
+        try fm.createDirectory(at: qURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try """
+        # Open questions
+
+        ## Q1 — Retry backoff window
+        - Severity: blocking
+        How long should invoice retries wait?
+        """.write(to: qURL, atomically: true, encoding: .utf8)
+
+        let brief = Arbiter.buildChatBrief(
+            qPath: qURL,
+            arbiterPath: nil,
+            baseCommit: "",
+            includeWording: false,
+            cwd: tmp,
+            questionsRel: "planning/questions/billing.md",
+            runID: "billing",
+            baseBranch: "main"
+        )
+        #expect(brief.contains("planning/questions/billing.md"))
+        #expect(!brief.contains("planning/QUESTIONS.md"))
+        #expect(brief.contains("planning/run/active/billing/"))
+        #expect(brief.contains("harness_resolve_question"))
+        #expect(brief.contains("on `main`"))
+    }
+
+    @Test func designerBridgeDirtyGuardBriefsMirrorAndSpecSync() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("designer-bridge-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tmp) }
+        let proj = tmp.appendingPathComponent("proj")
+        let wtDir = tmp.appendingPathComponent("wts")
+        try initGitRepo(at: proj)
+
+        let initRC = try InitManager.run(options: .init(
+            stack: "none",
+            projectName: "BridgeApp",
+            harnessDir: Self.harnessRoot,
+            projectRoot: proj
+        ))
+        #expect(initRC == 0)
+
+        // Create initial committed spec.
+        let specFile = proj.appendingPathComponent("docs/spec/billing.md")
+        try "# Billing\n\n- **R1. Currency.** Always USD.\n".write(to: specFile, atomically: true, encoding: .utf8)
+        _ = try ProcessRunner.git(["add", "-A"], cwd: proj)
+        _ = try ProcessRunner.git(["commit", "-q", "-m", "initial"], cwd: proj)
+
+        let prevCwd = fm.currentDirectoryPath
+        _ = fm.changeCurrentDirectoryPath(proj.path)
+        defer { _ = fm.changeCurrentDirectoryPath(prevCwd) }
+
+        // 1. Write a per-run design brief on main.
+        let (briefURL, syncedEarly, dirtyBefore) = try DesignerBridge.writeBrief(
+            mainRoot: proj,
+            slug: "billing",
+            content: "Prioritize idempotent retries."
+        )
+        #expect(briefURL.path.hasSuffix("planning/run/briefs/billing.md"))
+        #expect(!syncedEarly)
+        #expect(dirtyBefore.isEmpty)
+
+        // 2. Uncommitted spec edit on main must block `run-plan --run billing plan`.
+        try "# Billing\n\n- **R1. Currency.** USD or EUR.\n".write(to: specFile, atomically: true, encoding: .utf8)
+        #expect(DesignerBridge.dirtySpecPaths(in: proj) == ["docs/spec/billing.md"])
+
+        var runEnv = ProcessInfo.processInfo.environment
+        runEnv["HARNESS_PROJECT_ROOT"] = proj.path
+        runEnv["HARNESS_NON_INTERACTIVE"] = "1"
+        runEnv["HARNESS_WORKTREE_DIR"] = wtDir.path
+
+        #expect(try RunPlanOrchestrator.run(arguments: ["--run", "billing", "plan", "Billing phase 1"], environment: runEnv) == 1)
+
+        // 3. Commit spec on main, allocate slot, auto-copy brief, and verify mirror.
+        _ = try ProcessRunner.git(["add", "docs/spec/billing.md"], cwd: proj)
+        _ = try ProcessRunner.git(["commit", "-q", "-m", "update billing spec"], cwd: proj)
+        #expect(try RunsManager.ensureRun(slug: "billing", maxSlots: 2, worktreeDir: wtDir.path) == 0)
+
+        let wt = try #require(try RunsManager.worktreeURL(forRun: "billing", startDir: proj))
+        #expect(try DesignerBridge.copyBriefToWorktree(mainRoot: proj, worktree: wt, slug: "billing"))
+        let copiedBrief = try String(contentsOf: wt.appendingPathComponent("planning/run/design-brief.md"), encoding: .utf8)
+        #expect(copiedBrief.contains("Prioritize idempotent retries."))
+
+        // Add plan, pending task, and blocking question in worktree, then refresh mirror.
+        try fm.createDirectory(at: wt.appendingPathComponent("planning/plans"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: wt.appendingPathComponent("planning/questions"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: wt.appendingPathComponent("planning/tasks/pending"), withIntermediateDirectories: true)
+        try "# Billing Plan\n".write(to: wt.appendingPathComponent("planning/plans/billing.md"), atomically: true, encoding: .utf8)
+        try "# billing-01 — Add ledger\nRole: Executor\n".write(to: wt.appendingPathComponent("planning/tasks/pending/billing-01-ledger.md"), atomically: true, encoding: .utf8)
+        try "# Open questions\n\n## Q1 — Rounding mode\n- Severity: blocking\nRound half-up?\n".write(to: wt.appendingPathComponent("planning/questions/billing.md"), atomically: true, encoding: .utf8)
+        _ = try ProcessRunner.git(["add", "-A"], cwd: wt)
+        _ = try ProcessRunner.git(["commit", "-q", "-m", "add billing plan"], cwd: wt)
+
+        let (_, commonDir) = try RunsManager.getRepoTopology(startDir: proj)
+        DesignerBridge.refreshActiveMirror(mainRoot: proj, commonDir: commonDir, slug: "billing")
+
+        let mirrorDir = DesignerBridge.activeMirrorDir(mainRoot: proj, slug: "billing")
+        #expect(!PlatformUtils.isSymlink(mirrorDir.appendingPathComponent("plan.md")))
+        #expect(fm.fileExists(atPath: mirrorDir.appendingPathComponent("plan.md").path))
+        #expect(fm.fileExists(atPath: mirrorDir.appendingPathComponent("questions.md").path))
+        #expect(fm.fileExists(atPath: mirrorDir.appendingPathComponent("tasks/billing-01-ledger.md").path))
+        #expect(fm.fileExists(atPath: mirrorDir.appendingPathComponent("meta.json").path))
+
+        // 4. Resolve question refuses if main has uncommitted spec edit (never auto-commits on main).
+        try "# Billing\n\n- **R1. Currency.** USD or EUR.\n- **R2. Rounding.** Half-up.\n".write(to: specFile, atomically: true, encoding: .utf8)
+        #expect(throws: DesignerBridgeError.self) {
+            _ = try DesignerBridge.resolveQuestionFromMain(slug: "billing", questionTarget: "Q1", startDir: proj)
+        }
+
+        // 5. Commit spec on main -> specSyncStatus shows aheadOnMain -> resolveQuestionFromMain syncs & clears Q1.
+        _ = try ProcessRunner.git(["add", "docs/spec/billing.md"], cwd: proj)
+        _ = try ProcessRunner.git(["commit", "-q", "-m", "add rounding rule R2"], cwd: proj)
+        let stBefore = DesignerBridge.specSyncStatus(mainRoot: proj, worktree: wt, baseBranch: "main")
+        #expect(stBefore.aheadOnMain == ["docs/spec/billing.md"])
+        #expect(stBefore.aheadInWorktree.isEmpty)
+
+        let resolved = try DesignerBridge.resolveQuestionFromMain(slug: "billing", questionTarget: "Q1", startDir: proj)
+        #expect(resolved.removedTargets == ["Q1"])
+        #expect(resolved.syncedFiles == ["docs/spec/billing.md"])
+        #expect(resolved.remainingBlocking == 0)
+
+        let wtSpec = try String(contentsOf: wt.appendingPathComponent("docs/spec/billing.md"), encoding: .utf8)
+        #expect(wtSpec.contains("R2. Rounding."))
+
+        // 6. Clean removes mirror and brief cleanly.
+        #expect(try RunsManager.clean(slug: "billing", deleteWorktree: true, force: true) == 0)
+        #expect(!fm.fileExists(atPath: mirrorDir.path))
+        #expect(!fm.fileExists(atPath: briefURL.path))
+    }
+
+    @Test func mcpServerDesignerWorkflowSyncAndHeadlessGuard() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("mcp-e2e-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tmp) }
+        let proj = tmp.appendingPathComponent("proj")
+        let wtDir = tmp.appendingPathComponent("wts")
+        try initGitRepo(at: proj)
+
+        let initRC = try InitManager.run(options: .init(
+            stack: "none",
+            projectName: "MCPApp",
+            harnessDir: Self.harnessRoot,
+            projectRoot: proj
+        ))
+        #expect(initRC == 0)
+
+        // Verify SyncEngine installed harness-designer skill, registered harness MCP in .mcp.json + settings.json,
+        // and excluded it from automation-settings.json + spec-editor-settings.json.
+        #expect(fm.fileExists(atPath: proj.appendingPathComponent(".agents/skills/harness-designer/SKILL.md").path))
+        let mcpJSON = try HarnessConfig.loadJSONObject(at: proj.appendingPathComponent(".mcp.json"))
+        let mcpServers = mcpJSON["mcpServers"] as? [String: Any]
+        #expect(mcpServers?["harness"] != nil)
+
+        let claudeSettings = try HarnessConfig.loadJSONObject(at: proj.appendingPathComponent(".claude/settings.json"))
+        let enabledInteractive = (claudeSettings["enabledMcpjsonServers"] as? [String]) ?? []
+        #expect(enabledInteractive.contains("harness"))
+
+        let autoSettings = try HarnessConfig.loadJSONObject(at: proj.appendingPathComponent(".claude/automation-settings.json"))
+        let enabledAuto = (autoSettings["enabledMcpjsonServers"] as? [String]) ?? []
+        #expect(!enabledAuto.contains("harness"))
+
+        let specSettings = try HarnessConfig.loadJSONObject(at: proj.appendingPathComponent(".claude/spec-editor-settings.json"))
+        let enabledSpec = (specSettings["enabledMcpjsonServers"] as? [String]) ?? []
+        #expect(!enabledSpec.contains("harness"))
+
+        // Configure fast mock scripts & custom mock agent for end-to-end MCP plan + execute.
+        try "#!/bin/sh\nexit 0\n".write(to: proj.appendingPathComponent("scripts/build.sh"), atomically: true, encoding: .utf8)
+        try PlatformUtils.setExecutable(proj.appendingPathComponent("scripts/build.sh"))
+        try "#!/bin/sh\nexit 0\n".write(to: proj.appendingPathComponent("scripts/test.sh"), atomically: true, encoding: .utf8)
+        try PlatformUtils.setExecutable(proj.appendingPathComponent("scripts/test.sh"))
+
+        let candidateBinDirs = [
+            Self.harnessRoot.appendingPathComponent("cli/.build/out/Products/Debug"),
+            Self.harnessRoot.appendingPathComponent("cli/.build/debug"),
+            Self.harnessRoot.appendingPathComponent("cli/.build/arm64-apple-macosx/debug"),
+            Self.harnessRoot.appendingPathComponent("cli/.build/x86_64-unknown-linux-gnu/debug"),
+        ]
+        let binDir = candidateBinDirs.first {
+            fm.isExecutableFile(atPath: $0.appendingPathComponent("harness").path)
+        }?.path ?? URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().path
+
+        let mockAgent = tmp.appendingPathComponent("mock-mcp-agent.sh")
+        try """
+        #!/bin/sh
+        set -eu
+        case "$HARNESS_AGENT_ROLE" in
+          planner)
+            mkdir -p planning/plans planning/tasks/pending
+            printf '# Auth Plan\\n- auth-01: Add login\\n' > planning/plans/auth.md
+            cat > planning/tasks/pending/auth-01-login.md <<'EOF'
+        # auth-01 — Add login
+        Role: Executor
+        Verification: unit
+        Files: src/auth.txt
+        EOF
+            ;;
+          executor)
+            mkdir -p src
+            printf 'logged in\\n' > src/auth.txt
+            printf '\\n## Handover\\nDone.\\n' >> planning/tasks/pending/auth-01-login.md
+            ;;
+          reviewer)
+            out=$(printf '%s' "$HARNESS_AGENT_PROMPT" | sed -n 's/.*Write the review to \\([^ ]*\\).*/\\1/p' | sed 's/\\.$//')
+            mkdir -p "$(dirname "$out")"
+            printf 'VERDICT: pass\\n\\n## Sign-off Brief\\nAuth shipped.\\n' > "$out"
+            ;;
+        esac
+        """.write(to: mockAgent, atomically: true, encoding: .utf8)
+        try PlatformUtils.setExecutable(mockAgent)
+
+        try """
+        PLANNER_RUNNER="custom"
+        PLANNER_MODEL="mock"
+        EXECUTOR_RUNNER="custom"
+        EXECUTOR_MODEL="mock"
+        TESTER_RUNNER="custom"
+        TESTER_MODEL="mock"
+        REVIEWER_RUNNER="custom"
+        REVIEWER_MODEL="mock"
+        ESCALATION_RUNNER="custom"
+        ESCALATION_MODEL="mock"
+        CUSTOM_AGENT_CMD="\(mockAgent.path)"
+        MAX_ATTEMPTS=2
+        MAX_REVIEW_ROUNDS=1
+        """.write(to: proj.appendingPathComponent("scripts/automation.env"), atomically: true, encoding: .utf8)
+
+        try "# Auth Spec\n\n- **R1. Login.** Basic login.\n".write(
+            to: proj.appendingPathComponent("docs/spec/auth.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+        _ = try ProcessRunner.git(["add", "-A"], cwd: proj)
+        _ = try ProcessRunner.git(["commit", "-q", "-m", "initial"], cwd: proj)
+
+        var env = ProcessInfo.processInfo.environment
+        env["HARNESS_PROJECT_ROOT"] = proj.path
+        env["HARNESS_WORKTREE_DIR"] = wtDir.path
+        env["HARNESS_BIN_DIR"] = binDir
+        env.removeValue(forKey: "HARNESS_HEADLESS")
+
+        let prevCwd = fm.currentDirectoryPath
+        _ = fm.changeCurrentDirectoryPath(proj.path)
+        defer { _ = fm.changeCurrentDirectoryPath(prevCwd) }
+
+        // 1. Headless guard: tools/list is empty and tools/call returns isError: true.
+        var headlessEnv = env
+        headlessEnv["HARNESS_HEADLESS"] = "1"
+        let headlessList = try #require(MCPServer.handleRequest(["jsonrpc": "2.0", "id": 1, "method": "tools/list"], projectRoot: proj, environment: headlessEnv))
+        let headlessTools = ((headlessList["result"] as? [String: Any])?["tools"] as? [[String: Any]]) ?? []
+        #expect(headlessTools.isEmpty)
+
+        let headlessCall = try #require(MCPServer.handleRequest([
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": ["name": "harness_status", "arguments": [:]],
+        ], projectRoot: proj, environment: headlessEnv))
+        #expect(((headlessCall["result"] as? [String: Any])?["isError"] as? Bool) == true)
+
+        // 2. Interactive session sees all 7 tools.
+        let listResp = try #require(MCPServer.handleRequest(["jsonrpc": "2.0", "id": 3, "method": "tools/list"], projectRoot: proj, environment: env))
+        let tools = ((listResp["result"] as? [String: Any])?["tools"] as? [[String: Any]]) ?? []
+        #expect(tools.count == 7)
+
+        func callTool(_ name: String, _ args: [String: Any] = [:]) throws -> (text: String, isError: Bool) {
+            let resp = try #require(MCPServer.handleRequest([
+                "jsonrpc": "2.0", "id": 10, "method": "tools/call",
+                "params": ["name": name, "arguments": args],
+            ], projectRoot: proj, environment: env))
+            let result = try #require(resp["result"] as? [String: Any])
+            let content = try #require(result["content"] as? [[String: Any]])
+            let text = (content.first?["text"] as? String) ?? ""
+            let isErr = (result["isError"] as? Bool) ?? false
+            return (text, isErr)
+        }
+
+        // 3. Write brief -> plan (wait: true) -> read plan & task.
+        let briefRes = try callTool("harness_write_brief", ["slug": "auth", "content": "Keep login minimal."])
+        #expect(!briefRes.isError)
+
+        let planRes = try callTool("harness_plan", ["slug": "auth", "topic": "Auth phase 1", "wait": true])
+        #expect(!planRes.isError)
+        #expect(planRes.text.contains("Auth Plan"))
+
+        let readTask = try callTool("harness_read_run", ["slug": "auth", "task_id": "auth-01"])
+        #expect(!readTask.isError)
+        #expect(readTask.text.contains("Add login"))
+
+        // 4. Execute requires confirmed_by_human: true.
+        let deniedExec = try callTool("harness_execute", ["slug": "auth", "confirmed_by_human": false])
+        #expect(deniedExec.isError)
+
+        let execRes = try callTool("harness_execute", ["slug": "auth", "confirmed_by_human": true, "wait": true])
+        #expect(!execRes.isError)
+
+        let reviewRes = try callTool("harness_read_run", ["slug": "auth", "section": "review"])
+        #expect(!reviewRes.isError)
+        #expect(reviewRes.text.contains("VERDICT: pass"))
+
+        // 5. Verify the compiled `harness mcp` binary speaks clean line-delimited JSON-RPC over STDIO (zero stray stdout).
+        let harnessBin = URL(fileURLWithPath: binDir).appendingPathComponent("harness")
+        if fm.isExecutableFile(atPath: harnessBin.path) {
+            let stdioInput = [
+                #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}"#,
+                #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+                #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+                #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"harness_status","arguments":{}}}"#,
+            ].joined(separator: "\n") + "\n"
+            let res = try ProcessRunner.run(
+                executable: harnessBin.path,
+                arguments: ["mcp"],
+                cwd: proj,
+                environment: env,
+                stdinData: Data(stdioInput.utf8)
+            )
+            #expect(res.succeeded)
+            let outLines = res.stdout
+                .components(separatedBy: "\n")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            // Exactly 3 responses (notifications/initialized produces none), every single line valid JSON-RPC.
+            #expect(outLines.count == 3)
+            for line in outLines {
+                let data = try #require(line.data(using: .utf8))
+                let obj = try #require((try JSONSerialization.jsonObject(with: data)) as? [String: Any])
+                #expect((obj["jsonrpc"] as? String) == "2.0")
+                #expect(obj["result"] != nil)
+            }
+        }
+
+        // Cleanup slot.
+        #expect(try RunsManager.clean(slug: "auth", deleteWorktree: true, force: true) == 0)
+    }
 }

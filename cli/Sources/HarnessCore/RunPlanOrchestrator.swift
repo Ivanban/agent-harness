@@ -12,6 +12,7 @@ public enum RunPlanOrchestrator {
       scripts/run-plan.sh answer [--all]          Resolves open blocking questions (Spec Arbiter) and wording notes
       scripts/run-plan.sh qa [--resume]           Process a plan's structured QA file
       scripts/run-plan.sh status                  Shows all active parallel runs, slots, tasks, and questions
+      scripts/run-plan.sh sync-specs [<slug>|--all] [--force]  Syncs committed docs/spec/ from main into run worktree(s)
       scripts/run-plan.sh merge <slug>            Merges auto/<slug> into main, runs checks, and releases the slot
       scripts/run-plan.sh clean <slug>            Releases a slot (archives logs and deletes branch)
     """
@@ -80,6 +81,11 @@ public enum RunPlanOrchestrator {
         switch subcmd {
         case "status":
             return try RunsManager.status()
+        case "sync-specs":
+            let force = rest.contains("--force")
+            let all = rest.contains("--all")
+            let slugArg = rest.first(where: { !$0.hasPrefix("-") }) ?? optRun
+            return try RunsManager.syncSpecs(slug: slugArg.isEmpty ? nil : slugArg, all: all || slugArg.isEmpty, force: force)
         case "merge":
             let slug = (!rest.isEmpty && !rest[0].hasPrefix("-")) ? rest.removeFirst() : optRun
             guard !slug.isEmpty else {
@@ -146,7 +152,15 @@ public enum RunPlanOrchestrator {
 
         // Enter target worktree slot if `--run <slug>` is specified and not already entered.
         if !optRun.isEmpty && env["HARNESS_RUN_ENTERED"] != "1" {
-            let (_, commonDir) = try RunsManager.getRepoTopology(startDir: repoRoot)
+            let (mainRoot, commonDir) = try RunsManager.getRepoTopology(startDir: repoRoot)
+            if subcmd == "plan" {
+                let dirtySpecs = DesignerBridge.dirtySpecPaths(in: mainRoot)
+                if !dirtySpecs.isEmpty {
+                    let baseBranch = RunsManager.defaultBaseBranch(mainRoot: mainRoot)
+                    PlatformUtils.writeStderr("error: \(DesignerBridgeError.dirtySpecsOnMain(baseBranch: baseBranch, paths: dirtySpecs))\n")
+                    return 1
+                }
+            }
             let rc: Int32
             if subcmd == "plan" {
                 rc = try RunsManager.ensureRun(
@@ -169,16 +183,18 @@ public enum RunPlanOrchestrator {
                 return 1
             }
             let wtURL = URL(fileURLWithPath: wtPath).standardizedFileURL.resolvingSymlinksInPath()
-            if !optBrief.isEmpty {
-                let briefSrc = URL(fileURLWithPath: optBrief)
-                guard FileManager.default.fileExists(atPath: briefSrc.path) else {
-                    PlatformUtils.writeStderr("error: design brief not found: \(optBrief)\n")
+            if subcmd == "plan" || !optBrief.isEmpty {
+                do {
+                    _ = try DesignerBridge.copyBriefToWorktree(
+                        mainRoot: mainRoot,
+                        worktree: wtURL,
+                        slug: optRun,
+                        explicitBrief: optBrief
+                    )
+                } catch {
+                    PlatformUtils.writeStderr("error: \(error)\n")
                     return 1
                 }
-                let briefDst = wtURL.appendingPathComponent("planning/run/design-brief.md")
-                try FileManager.default.createDirectory(at: briefDst.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try? FileManager.default.removeItem(at: briefDst)
-                try FileManager.default.copyItem(at: briefSrc, to: briefDst)
             }
 
             let activeSlots = slots.values.filter { ($0["run"] as? String).map { !$0.isEmpty } ?? false }.count
@@ -1072,13 +1088,18 @@ public enum RunPlanOrchestrator {
                             continue
                         }
                     case "c":
+                        session.refreshMirror()
+                        let baseBranch = session.baseBranchName()
                         let wBrief = session.arbiterDir.appendingPathComponent("wording-chat-brief.md")
                         let brief = Arbiter.buildChatBrief(
                             qPath: session.questionsURL,
                             arbiterPath: nil,
                             baseCommit: session.currentBaseCommit(),
                             includeWording: true,
-                            cwd: session.repoRoot
+                            cwd: session.repoRoot,
+                            questionsRel: session.questionsRel,
+                            runID: session.runID,
+                            baseBranch: baseBranch
                         )
                         try (brief + "\n").write(to: wBrief, atomically: true, encoding: .utf8)
                         if TTYIO.copyToClipboard(brief + "\n", environment: session.env) {
@@ -1086,8 +1107,44 @@ public enum RunPlanOrchestrator {
                         } else {
                             TTYIO.printTTY("\n--- Copy this into your Design Chat ---\n\(brief)\n---------------------------------------\n")
                         }
-                        _ = TTYIO.readLineTTY(prompt: "Apply them in your Design Chat, then press Enter: ")
-                        try session.commitSpecChanges(message: "Apply spec wording notes (design chat)")
+                        if !session.runID.isEmpty {
+                            while true {
+                                let waitAns = TTYIO.readLineTTY(prompt: "Apply & commit wording edits on '\(baseBranch)' (or resolve via MCP), then press Enter to sync into auto/\(session.runID) (or \"s\" to skip): ") ?? "s"
+                                if waitAns.lowercased() == "s" { break }
+                                if session.wordingQuestionsCount() == 0 {
+                                    session.refreshMirror()
+                                    break
+                                }
+                                do {
+                                    _ = try DesignerBridge.resolveQuestionFromMain(
+                                        slug: session.runID,
+                                        questionTarget: "all-wording",
+                                        syncSpecs: true,
+                                        allowNoSpecChange: false,
+                                        startDir: session.repoRoot
+                                    )
+                                    session.log("Synced wording notes from \(baseBranch)")
+                                    break
+                                } catch DesignerBridgeError.noSpecChangesOnMain {
+                                    let confirm = TTYIO.readLineTTY(prompt: "No new committed docs/spec/ changes found on '\(baseBranch)'. Clear wording notes anyway? [y/N]: ") ?? "n"
+                                    if confirm.lowercased() == "y" {
+                                        _ = try DesignerBridge.resolveQuestionFromMain(
+                                            slug: session.runID,
+                                            questionTarget: "all-wording",
+                                            syncSpecs: false,
+                                            allowNoSpecChange: true,
+                                            startDir: session.repoRoot
+                                        )
+                                        break
+                                    }
+                                } catch let err as DesignerBridgeError {
+                                    TTYIO.printTTY("\(err)\n")
+                                }
+                            }
+                        } else {
+                            _ = TTYIO.readLineTTY(prompt: "Apply them in your Design Chat, then press Enter: ")
+                            try session.commitSpecChanges(message: "Apply spec wording notes (design chat)")
+                        }
                         break
                     case "d":
                         let snap = try Arbiter.collectDisallowedState(allowGlobs: [], cwd: session.repoRoot)

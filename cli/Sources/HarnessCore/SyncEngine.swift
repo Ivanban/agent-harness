@@ -57,6 +57,17 @@ public enum SyncEngine {
         return try PlatformUtils.prettyJSON(doc)
     }
 
+    private static func automationMcpServerNames(_ cfg: HarnessConfig) -> [String] {
+        cfg.mcpServers.keys.sorted().filter { name in
+            guard let entry = cfg.mcpServers[name],
+                  let roles = entry["roles"] as? [String],
+                  !roles.isEmpty else {
+                return true
+            }
+            return roles.contains { $0 != "designer" }
+        }
+    }
+
     public static func renderClaudeAutomationSettings(_ cfg: HarnessConfig) throws -> String {
         let denyPaths = HarnessConfig.dedupe(
             ["docs/spec/**", "docs/design/**"]
@@ -80,8 +91,9 @@ public enum SyncEngine {
                 "deny": deny,
             ],
         ]
-        if !cfg.mcpServers.isEmpty {
-            doc["enabledMcpjsonServers"] = cfg.mcpServers.keys.sorted()
+        let autoServers = automationMcpServerNames(cfg)
+        if !autoServers.isEmpty {
+            doc["enabledMcpjsonServers"] = autoServers
         }
         return try PlatformUtils.prettyJSON(doc)
     }
@@ -92,8 +104,9 @@ public enum SyncEngine {
                 "deny": ["Bash(*)"],
             ],
         ]
-        if !cfg.mcpServers.isEmpty {
-            doc["enabledMcpjsonServers"] = cfg.mcpServers.keys.sorted()
+        let autoServers = automationMcpServerNames(cfg)
+        if !autoServers.isEmpty {
+            doc["enabledMcpjsonServers"] = autoServers
         }
         return try PlatformUtils.prettyJSON(doc)
     }
@@ -324,6 +337,7 @@ public enum SyncEngine {
             )
         }
 
+        try syncCoreSkills(harnessDir: harnessDir, projectRoot: projectRoot, checkOnly: checkOnly, drifted: &drifted)
         try syncBundledSkills(cfg: cfg, harnessDir: harnessDir, projectRoot: projectRoot, checkOnly: checkOnly, drifted: &drifted)
         if !(try ensureClaudeSkillsSymlink(projectRoot: projectRoot, checkOnly: checkOnly, drifted: &drifted)) {
             return 1
@@ -374,6 +388,30 @@ public enum SyncEngine {
             try PlatformUtils.setExecutable(path)
         }
         print("synced: \(rel)")
+    }
+
+    private static func syncCoreSkills(
+        harnessDir: URL,
+        projectRoot: URL,
+        checkOnly: Bool,
+        drifted: inout [String]
+    ) throws {
+        let fm = FileManager.default
+        let coreSkillsDir = harnessDir.appendingPathComponent("core/skills")
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: coreSkillsDir.path, isDirectory: &isDir), isDir.boolValue else { return }
+        let entries = ((try? fm.contentsOfDirectory(at: coreSkillsDir, includingPropertiesForKeys: nil)) ?? [])
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        for skillDir in entries {
+            var sIsDir: ObjCBool = false
+            guard fm.fileExists(atPath: skillDir.path, isDirectory: &sIsDir), sIsDir.boolValue else { continue }
+            let dst = projectRoot.appendingPathComponent(".agents/skills/\(skillDir.lastPathComponent)")
+            for srcFile in FileUtilities.walkFiles(roots: [skillDir], skipDirNames: []) {
+                let relSub = FileUtilities.relativePath(from: skillDir, to: srcFile)
+                let content = try String(contentsOf: srcFile, encoding: .utf8)
+                try syncFile(dst.appendingPathComponent(relSub), content: content, executable: false, checkOnly: checkOnly, drifted: &drifted, root: projectRoot)
+            }
+        }
     }
 
     private static func syncBundledSkills(

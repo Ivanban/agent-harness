@@ -232,6 +232,7 @@ public enum RunsManager {
             if !exists || !registered.contains(wt.path) {
                 if let runSlug = entry["run"] as? String, !runSlug.isEmpty {
                     try? fm.removeItem(at: try runMetaPath(commonDir, slug: runSlug))
+                    DesignerBridge.removeActiveMirror(mainRoot: mainRoot, slug: runSlug)
                 }
                 slots.removeValue(forKey: slotKey)
                 changed = true
@@ -301,7 +302,8 @@ public enum RunsManager {
         slug: String,
         base: String? = nil,
         maxSlots: Int? = nil,
-        worktreeDir: String? = nil
+        worktreeDir: String? = nil,
+        quiet: Bool = false
     ) throws -> Int32 {
         try validateSlug(slug)
         let branch = "auto/\(slug)"
@@ -341,7 +343,9 @@ public enum RunsManager {
                 slots[slotKey] = entry
                 slotsDoc["slots"] = slots
                 try atomicWriteJSON(slotsDoc, to: try slotsPath(commonDir))
-                emitShellEnv(slug: slug, slot: Int(slotKey) ?? 1, activeSlots: countActiveSlots(slotsDoc), worktree: wt, branch: branch, mainRoot: mainRoot, commonDir: commonDir)
+                if !quiet {
+                    emitShellEnv(slug: slug, slot: Int(slotKey) ?? 1, activeSlots: countActiveSlots(slotsDoc), worktree: wt, branch: branch, mainRoot: mainRoot, commonDir: commonDir)
+                }
                 return 0
             }
         }
@@ -439,8 +443,11 @@ public enum RunsManager {
         meta["attempt"] = (meta["attempt"] as? Int) ?? 0
         meta["updated"] = nowISO()
         try atomicWriteJSON(meta, to: metaURL)
+        DesignerBridge.refreshActiveMirror(mainRoot: mainRoot, commonDir: commonDir, slug: slug)
 
-        emitShellEnv(slug: slug, slot: slotIdx, activeSlots: countActiveSlots(slotsDoc), worktree: wt, branch: branch, mainRoot: mainRoot, commonDir: commonDir)
+        if !quiet {
+            emitShellEnv(slug: slug, slot: slotIdx, activeSlots: countActiveSlots(slotsDoc), worktree: wt, branch: branch, mainRoot: mainRoot, commonDir: commonDir)
+        }
         return 0
     }
 
@@ -630,24 +637,40 @@ public enum RunsManager {
             let (bq, wq) = countQuestions(wt: wt, slug: slug)
             let (_, verdict) = latestReviewVerdict(wt: wt, branch: branch)
             let updated = (meta["updated"] as? String) ?? (entry["updated"] as? String) ?? ""
+            let baseBranch = defaultBaseBranch(mainRoot: mainRoot)
+            let specSt = DesignerBridge.specSyncStatus(mainRoot: mainRoot, worktree: wt, baseBranch: baseBranch)
+            let specCol: String
+            if !specSt.aheadOnMain.isEmpty && !specSt.aheadInWorktree.isEmpty {
+                specCol = "diverged"
+            } else if !specSt.aheadOnMain.isEmpty {
+                specCol = "behind(\(specSt.aheadOnMain.count))"
+            } else if !specSt.aheadInWorktree.isEmpty {
+                specCol = "ahead(\(specSt.aheadInWorktree.count))"
+            } else {
+                specCol = "synced"
+            }
 
             rows.append([
                 slug, slotKey, branch, stageDisplay,
                 String(pending), "\(blocked)/\(failed)", "\(bq)b \(wq)w",
-                verdict.isEmpty ? "-" : verdict, humanAge(updated),
+                verdict.isEmpty ? "-" : verdict, specCol, humanAge(updated),
             ])
         }
 
+        let dirtyMainSpecs = DesignerBridge.dirtySpecPaths(in: mainRoot)
         if rows.isEmpty {
             print("No active parallel runs.")
             if !freeSlots.isEmpty {
                 print("Warm free slot(s): \(freeSlots.joined(separator: ", "))")
             }
+            if !dirtyMainSpecs.isEmpty {
+                print("Note: uncommitted spec/design changes on \(defaultBaseBranch(mainRoot: mainRoot)): \(dirtyMainSpecs.joined(separator: ", "))")
+            }
             return 0
         }
 
         let color = TerminalStyle.stdoutColorEnabled()
-        let headers = ["RUN", "SLOT", "BRANCH", "STAGE", "PENDING", "BLK/FAIL", "QUESTIONS", "REVIEW", "UPDATED"]
+        let headers = ["RUN", "SLOT", "BRANCH", "STAGE", "PENDING", "BLK/FAIL", "QUESTIONS", "REVIEW", "SPECS", "UPDATED"]
         var widths = headers.map(\.count)
         for r in rows {
             for i in 0..<r.count { widths[i] = max(widths[i], r[i].count) }
@@ -686,12 +709,19 @@ public enum RunsManager {
                     if cell == "pass" { return TerminalStyle.green(cell, bold: true, enabled: true) }
                     if cell == "-" { return TerminalStyle.gray(cell, enabled: true) }
                     return TerminalStyle.yellow(cell, bold: true, enabled: true)
-                case 8: // UPDATED
+                case 8: // SPECS
+                    if cell == "synced" { return TerminalStyle.gray(cell, enabled: true) }
+                    if cell == "diverged" { return TerminalStyle.red(cell, bold: true, enabled: true) }
+                    return TerminalStyle.yellow(cell, bold: true, enabled: true)
+                case 9: // UPDATED
                     return TerminalStyle.gray(cell, enabled: true)
                 default:
                     return cell
                 }
             })
+        }
+        if !dirtyMainSpecs.isEmpty {
+            print("\n" + TerminalStyle.yellow("Note: uncommitted spec/design edits on \(defaultBaseBranch(mainRoot: mainRoot)): \(dirtyMainSpecs.joined(separator: ", "))", bold: true, enabled: color))
         }
         if !freeSlots.isEmpty {
             print("\nWarm free slot(s): \(freeSlots.joined(separator: ", "))  " + TerminalStyle.gray("(* = process running)", enabled: color))
@@ -764,6 +794,8 @@ public enum RunsManager {
             _ = try ProcessRunner.git(["branch", forceBranchDelete ? "-D" : "-d", branch], cwd: mainRoot, check: true)
         }
         try? FileManager.default.removeItem(at: try runMetaPath(commonDir, slug: slug))
+        DesignerBridge.removeActiveMirror(mainRoot: mainRoot, slug: slug)
+        DesignerBridge.removeBrief(mainRoot: mainRoot, slug: slug)
         slotsDoc["slots"] = slots
         try atomicWriteJSON(slotsDoc, to: try slotsPath(commonDir))
     }
@@ -960,5 +992,31 @@ public enum RunsManager {
         )
         print("Cleaned run '\(slug)' (slot \(slotKey)).")
         return 0
+    }
+
+    public static func syncSpecs(slug: String?, all: Bool, force: Bool) throws -> Int32 {
+        do {
+            let results: [DesignerBridge.SpecSyncResult]
+            if all || (slug ?? "").isEmpty {
+                results = try DesignerBridge.syncSpecsAll(force: force)
+                if results.isEmpty {
+                    print("No active parallel runs.")
+                    return 0
+                }
+            } else {
+                results = [try DesignerBridge.syncSpecsFromMain(slug: slug!, force: force)]
+            }
+            for res in results {
+                if res.alreadyUpToDate {
+                    print("[\(res.slug)] specs already up to date with main.")
+                } else {
+                    print("[\(res.slug)] synced \(res.syncedFiles.count) file(s) from main (\(res.commitSHA)): \(res.syncedFiles.joined(separator: ", "))")
+                }
+            }
+            return 0
+        } catch let err as DesignerBridgeError {
+            PlatformUtils.writeStderr("error: \(err)\n")
+            return 1
+        }
     }
 }

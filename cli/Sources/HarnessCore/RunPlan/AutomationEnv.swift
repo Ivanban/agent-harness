@@ -291,6 +291,9 @@ public enum AgentRunner {
         var execName = ""
         var args: [String] = []
         var runEnv = env
+        // Always mark automated headless child sessions so Designer-only MCP tools stay disabled.
+        runEnv["HARNESS_HEADLESS"] = "1"
+        runEnv["HARNESS_AGENT_ROLE"] = role
 
         switch runner {
         case "claude":

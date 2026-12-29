@@ -354,13 +354,21 @@ public enum Arbiter {
         arbiterPath: URL?,
         baseCommit: String,
         includeWording: Bool,
-        cwd: URL? = nil
+        cwd: URL? = nil,
+        questionsRel: String = "planning/QUESTIONS.md",
+        runID: String = "",
+        baseBranch: String = "main"
     ) -> String {
         var parts: [String] = []
         if includeWording {
             parts.append("Please apply these wording-only spec notes from the automated run.")
         } else {
             parts.append("I need a design decision for an open question from the automated run.")
+        }
+        if !runID.isEmpty {
+            parts.append("")
+            parts.append("- **Parallel run:** `\(runID)` (branch `auto/\(runID)`)")
+            parts.append("- **Read-only run mirror on `\(baseBranch)`:** `planning/run/active/\(runID)/` (plan, tasks, questions, arbiter analysis, review)")
         }
         parts.append("")
 
@@ -384,12 +392,14 @@ public enum Arbiter {
             parts.append("")
         }
 
+        var matchedQIDs: [String] = []
         if FileManager.default.fileExists(atPath: qPath.path),
            let txt = try? String(contentsOf: qPath, encoding: .utf8) {
             let targetSev = includeWording ? "wording" : "blocking"
             let matched = parseQuestions(txt).filter { $0.severity == targetSev }
             if !matched.isEmpty {
-                parts.append("### Open \(targetSev) question(s) in planning/QUESTIONS.md")
+                matchedQIDs = matched.map(\.qid)
+                parts.append("### Open \(targetSev) question(s) in `\(questionsRel)`")
                 for sec in matched {
                     parts.append(sec.body.trimmingCharacters(in: .whitespacesAndNewlines))
                     parts.append("")
@@ -398,12 +408,23 @@ public enum Arbiter {
         }
 
         parts.append("### What to do")
-        if includeWording {
+        if !runID.isEmpty {
+            if includeWording {
+                parts.append("1. Apply each wording fix to the relevant file(s) in `docs/spec/` on `\(baseBranch)`.")
+                parts.append("2. Have the developer commit the `docs/spec/` changes on `\(baseBranch)`.")
+                parts.append("3. Do **not** edit `\(questionsRel)` in the worktree — call `harness_resolve_question(slug: \"\(runID)\", question_id: \"all-wording\")` via MCP, or let the developer press Enter in the terminal to sync `docs/spec/` from `\(baseBranch)` into `auto/\(runID)` and clear the notes automatically.")
+            } else {
+                let qExample = matchedQIDs.first ?? "Q1"
+                parts.append("1. Update the relevant file(s) in `docs/spec/` (and `docs/spec/DECISIONS.md` only if this is a permanent architectural/product ruling) on `\(baseBranch)`.")
+                parts.append("2. Have the developer commit the `docs/spec/` changes on `\(baseBranch)`.")
+                parts.append("3. Do **not** edit `\(questionsRel)` in the worktree — call `harness_resolve_question(slug: \"\(runID)\", question_id: \"\(qExample)\")` via MCP, or let the developer press Enter in the terminal to sync `docs/spec/` from `\(baseBranch)` into `auto/\(runID)` and clear the question automatically.")
+            }
+        } else if includeWording {
             parts.append("1. Apply each wording fix to the relevant file(s) in `docs/spec/`.")
-            parts.append("2. Remove the applied wording entries from `planning/QUESTIONS.md`.")
+            parts.append("2. Remove the applied wording entries from `\(questionsRel)`.")
         } else {
             parts.append("1. Update the relevant file(s) in `docs/spec/` (and `docs/spec/DECISIONS.md` only if this is a permanent architectural/product ruling).")
-            parts.append("2. Remove the answered entry (or entries) from `planning/QUESTIONS.md`.")
+            parts.append("2. Remove the answered entry (or entries) from `\(questionsRel)`.")
         }
         return parts.joined(separator: "\n")
     }

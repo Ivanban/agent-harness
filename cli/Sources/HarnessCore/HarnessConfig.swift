@@ -208,6 +208,22 @@ public struct HarnessConfig: @unchecked Sendable {
         let relHarness = FileUtilities.relativePath(from: pRoot, to: hDir)
         let fm = FileManager.default
 
+        // Built-in Designer <-> Planner MCP server (disabled only if listed in `disabledMcpServers`).
+        // Hard-disabled for headless automated agents via HARNESS_HEADLESS=1 and excluded from automation settings.
+        mcpServers["harness"] = [
+            "recommended": true,
+            "purpose": "Designer <-> Planner bridge for inspecting runs, writing briefs, triggering plans/execution, and syncing specs from main",
+            "claude": [
+                "command": "\(relHarness)/bin/harness",
+                "args": ["mcp"],
+            ],
+            "opencode": [
+                "type": "local",
+                "command": ["\(relHarness)/bin/harness", "mcp"],
+            ],
+            "roles": ["designer"],
+        ]
+
         for stackName in stacks {
             let stackDir = hDir.appendingPathComponent("stacks/\(stackName)")
             let stackJSONURL = stackDir.appendingPathComponent("stack.json")

@@ -133,10 +133,10 @@ Why vendored `.harness/` (instead of a Git submodule)?
 - **One manifest (`harness.json`) drives everything:** `.harness/bin/harness sync` merges `stacks/<name>/stack.json` defaults with the project's `harness.json` and generates all tool-specific config files automatically:
   - `AGENTS.md` and `CLAUDE.md`
   - `.claude/settings.json`, `.claude/automation-settings.json`, and `.claude/spec-editor-settings.json`
-  - `.mcp.json` (when MCP servers are configured)
+  - `.mcp.json` (including the built-in `harness` Designer <-> Planner MCP server, unless disabled in `disabledMcpServers`)
   - `opencode.json`, `.opencode/agents/executor.md`, and `.opencode/agents/tester.md`
   - Thin executable wrappers in `scripts/{run-plan.sh,check.sh,follow-log.sh,clean-run.sh,update-harness.sh}`
-  - `.claude/skills -> ../.agents/skills` symlink (and any `bundled` stack skills)
+  - Bundled core skill `.agents/skills/harness-designer/SKILL.md`, `.claude/skills -> ../.agents/skills` symlink, and any `bundled` stack skills
 
 `scripts/check.sh` runs `.harness/bin/harness sync --check` on every check so generated configs can never silently drift out of sync with `harness.json` or `.harness/`, and warns if `.harness/` has unexported local edits or was vendored from a local checkout.
 
@@ -192,7 +192,11 @@ A plain `git clone <project-repo-url>` is all that's needed — `.harness/` is c
 ## Day-to-day workflow inside a project
 
 ### 1. Design
-Write or update the feature spec in `docs/spec/` following `.harness/core/docs/DOC-FORMAT.md` (metadata block, numbered rule IDs that never change, worked examples, out of scope). Commit spec changes on `main`. Optionally have your design chat write a 10–20 line phase summary (key tradeoffs, rejected alternatives, deliberate deferrals) to `planning/run/design-brief.md` (gitignored, auto-cleaned after merge) so the Planner and Spec Arbiter inherit the "why" without bloating `docs/spec/DECISIONS.md`.
+Write or update the feature spec in `docs/spec/` on `main` following `.harness/core/docs/DOC-FORMAT.md` (metadata block, numbered rule IDs that never change, worked examples, out of scope), then commit on `main`. Your interactive Designer chat (Antigravity, Claude, OpenCode) stays permanently on `main` and never needs to open worktree folders:
+
+- **Bundled `harness-designer` skill + built-in `harness` MCP server:** `harness sync` installs `.agents/skills/harness-designer/SKILL.md` and wires `.harness/bin/harness mcp` into `.mcp.json` and `opencode.json` (disabled automatically for headless automated agents). From your Designer chat on `main`, you can write a per-run brief (`harness_write_brief` → `planning/run/briefs/<slug>.md`), start planning (`harness_plan`), audit the generated plan and tasks (`harness_read_run`), approve execution (`harness_execute`), resolve blocking questions after committing spec updates on `main` (`harness_resolve_question`), and sync specs across active runs (`harness_sync_specs`).
+- **Read-only mirror (fallback without MCP):** every active parallel run automatically mirrors its `meta.json`, `plan.md`, `questions.md`, `arbiter/`, `tasks/`, and `review.md` as plain gitignored files under `planning/run/active/<slug>/` on `main`.
+- **CLI spec sync:** `scripts/run-plan.sh sync-specs [<slug>|--all]` pulls committed `docs/spec/` and `docs/design/` updates from `main` into active parallel run worktrees (never auto-commits on `main`).
 
 ### 2. Plan
 ```sh

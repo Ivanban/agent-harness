@@ -199,6 +199,31 @@ public final class RunPlanSession {
             attempt: attempt > 0 ? attempt : nil,
             pid: Int(PlatformUtils.currentPID())
         )
+        refreshMirror()
+    }
+
+    public func refreshMirror() {
+        guard !runID.isEmpty else { return }
+        if let (mainRoot, commonDir) = try? RunsManager.getRepoTopology(startDir: repoRoot) {
+            DesignerBridge.refreshActiveMirror(mainRoot: mainRoot, commonDir: commonDir, slug: runID)
+        }
+    }
+
+    public func baseBranchName() -> String {
+        if let (mainRoot, _) = try? RunsManager.getRepoTopology(startDir: repoRoot) {
+            return RunsManager.defaultBaseBranch(mainRoot: mainRoot)
+        }
+        return "main"
+    }
+
+    public func noteWorktreeSpecEditIfParallel(changedPaths: [String]) {
+        guard !runID.isEmpty else { return }
+        let specChanged = changedPaths.filter {
+            $0.hasPrefix("docs/spec/") || $0 == "docs/spec" || $0.hasPrefix("docs/design/") || $0 == "docs/design"
+        }
+        if !specChanged.isEmpty {
+            log("Note: updated \(specChanged.joined(separator: ", ")) on auto/\(runID). Main branch ('\(baseBranchName())') will receive this on merge.")
+        }
     }
 
     public func acquireStageLock(_ stage: String) throws {
@@ -228,6 +253,7 @@ public final class RunPlanSession {
             _ = FileManager.default.changeCurrentDirectoryPath(repoRoot.path)
             defer { _ = FileManager.default.changeCurrentDirectoryPath(prev) }
             _ = try? RunsManager.updateState(slug: runID, stage: nil, task: nil, attempt: nil, pid: 0)
+            refreshMirror()
         }
     }
 
@@ -612,6 +638,7 @@ public final class RunPlanSession {
         }
         setStatus(taskID: id, status: status, attempt: attempt)
         log("Task \(id) \(status): \(reason)")
+        refreshMirror()
     }
 
     public func commitTask(fileURL: URL, id: String, title: String, attempt: Int) throws {
@@ -625,6 +652,7 @@ public final class RunPlanSession {
         }
         setStatus(taskID: id, status: "done", attempt: attempt)
         log("Task \(id) done")
+        refreshMirror()
     }
 
     public func commitSpecChanges(message: String) throws {
@@ -649,6 +677,8 @@ public final class RunPlanSession {
         _ = try ProcessRunner.git(["add", "--"] + changed, cwd: repoRoot, check: true)
         let c = try ProcessRunner.git(["commit", "-q", "-m", message, "--"] + changed, cwd: repoRoot, check: false)
         if !c.succeeded { try die("Failed to commit approved changes (\(message)).") }
+        noteWorktreeSpecEditIfParallel(changedPaths: changed)
+        refreshMirror()
         return true
     }
 
@@ -813,13 +843,18 @@ public final class RunPlanSession {
 
             switch ans.lowercased() {
             case "c":
+                refreshMirror()
+                let baseBranch = baseBranchName()
                 let briefFile = arbiterDir.appendingPathComponent("\(tag)-chat-brief.md")
                 let brief = Arbiter.buildChatBrief(
                     qPath: questionsURL,
                     arbiterPath: arbiterMD,
                     baseCommit: currentBaseCommit(),
                     includeWording: false,
-                    cwd: repoRoot
+                    cwd: repoRoot,
+                    questionsRel: questionsRel,
+                    runID: runID,
+                    baseBranch: baseBranch
                 )
                 try (brief + "\n").write(to: briefFile, atomically: true, encoding: .utf8)
                 if TTYIO.copyToClipboard(brief + "\n", environment: env) {
@@ -827,17 +862,58 @@ public final class RunPlanSession {
                 } else {
                     TTYIO.printTTY("\n--- Copy this into your Design Chat ---\n\(brief)\n---------------------------------------\n")
                 }
-                while true {
-                    let waitAns = TTYIO.readLineTTY(prompt: "Update docs/spec/ and remove the question in \(questionsRel), then press Enter (or \"b\" to go back): ") ?? "b"
-                    if waitAns.lowercased() == "b" { break }
-                    let qTxt = (try? String(contentsOf: questionsURL, encoding: .utf8)) ?? ""
-                    let stillHas = Arbiter.parseQuestions(qTxt).contains { $0.heading == heading || $0.qid == heading }
-                    if !stillHas {
-                        try commitSpecChanges(message: "Update spec for \(qid) (design chat)")
-                        log("Developer resolved \(qid) via Design Chat")
-                        return .manual
+                if !runID.isEmpty {
+                    while true {
+                        let waitAns = TTYIO.readLineTTY(prompt: "Update & commit docs/spec/ on '\(baseBranch)' (or resolve via MCP), then press Enter to sync into auto/\(runID) (or \"b\" to go back): ") ?? "b"
+                        if waitAns.lowercased() == "b" { break }
+                        // Check if already resolved via MCP (`harness_resolve_question`) while waiting.
+                        let qTxt = (try? String(contentsOf: questionsURL, encoding: .utf8)) ?? ""
+                        let stillHas = Arbiter.parseQuestions(qTxt).contains { $0.heading == heading || $0.qid == heading }
+                        if !stillHas {
+                            refreshMirror()
+                            log("Developer resolved \(qid) via Design Chat / MCP")
+                            return .manual
+                        }
+                        do {
+                            let res = try DesignerBridge.resolveQuestionFromMain(
+                                slug: runID,
+                                questionTarget: heading,
+                                syncSpecs: true,
+                                allowNoSpecChange: false,
+                                startDir: repoRoot
+                            )
+                            log("Synced \(res.syncedFiles.joined(separator: ", ")) from \(baseBranch) and resolved \(qid)")
+                            return .manual
+                        } catch DesignerBridgeError.noSpecChangesOnMain {
+                            let confirm = TTYIO.readLineTTY(prompt: "No new committed docs/spec/ changes found on '\(baseBranch)'. Mark \(qid) resolved anyway? [y/N]: ") ?? "n"
+                            if confirm.lowercased() == "y" {
+                                _ = try DesignerBridge.resolveQuestionFromMain(
+                                    slug: runID,
+                                    questionTarget: heading,
+                                    syncSpecs: false,
+                                    allowNoSpecChange: true,
+                                    startDir: repoRoot
+                                )
+                                log("Developer resolved \(qid) without spec diff")
+                                return .manual
+                            }
+                        } catch let err as DesignerBridgeError {
+                            TTYIO.printTTY("\(err)\n")
+                        }
                     }
-                    TTYIO.printTTY("Question \"\(heading)\" is still in \(questionsRel). Remove it once answered, or press \"b\" to go back.\n")
+                } else {
+                    while true {
+                        let waitAns = TTYIO.readLineTTY(prompt: "Update docs/spec/ and remove the question in \(questionsRel), then press Enter (or \"b\" to go back): ") ?? "b"
+                        if waitAns.lowercased() == "b" { break }
+                        let qTxt = (try? String(contentsOf: questionsURL, encoding: .utf8)) ?? ""
+                        let stillHas = Arbiter.parseQuestions(qTxt).contains { $0.heading == heading || $0.qid == heading }
+                        if !stillHas {
+                            try commitSpecChanges(message: "Update spec for \(qid) (design chat)")
+                            log("Developer resolved \(qid) via Design Chat")
+                            return .manual
+                        }
+                        TTYIO.printTTY("Question \"\(heading)\" is still in \(questionsRel). Remove it once answered, or press \"b\" to go back.\n")
+                    }
                 }
 
             case "d":

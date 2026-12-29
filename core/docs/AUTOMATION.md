@@ -19,12 +19,21 @@ The run stops and notifies the developer only for:
 
 Independent phases can run concurrently in reusable Git worktree slots (`../<repo>-wt/slot-1..N`, branch `auto/<slug>`):
 
-- Start and execute: `scripts/run-plan.sh --run <slug> plan "<phase>"` (optional `--brief <path>` / `--base <ref>`), then `scripts/run-plan.sh --run <slug> [--non-interactive] execute`.
+- Start and execute: `scripts/run-plan.sh --run <slug> plan "<phase>"` (optional `--brief <path>` / `--base <ref>`), then `scripts/run-plan.sh --run <slug> [--non-interactive] execute`. Per-run briefs saved at `planning/run/briefs/<slug>.md` (or `planning/run/design-brief.md`) on `main` are copied into the worktree automatically, and `plan` blocks if `docs/spec/` or `docs/design/` has uncommitted edits on `main`.
 - Conflict-free planning paths: when `--run <slug>` is active, the run uses `planning/plans/<slug>.md`, `planning/questions/<slug>.md`, `planning/feedback/<slug>.md`, `planning/reviews/<date>-<slug>-review-<tag>.md`, and scoped task IDs (`<slug>-01`, `<slug>-02`, ...). Single-run mode (no `--run`) keeps `planning/PLAN.md`, `planning/QUESTIONS.md`, `planning/FEEDBACK.md`, and 3-digit task IDs.
-- Monitor, triage, merge, and clean: `scripts/run-plan.sh status`, `scripts/run-plan.sh answer --all` (or `--run <slug>`), `scripts/run-plan.sh merge <slug>`, and `scripts/run-plan.sh clean <slug>`.
+- Designer bridge (`main`-authoritative specs): the Designer chat stays on `main` and never needs to open a worktree folder. Active run artifacts (`meta.json`, `plan.md`, `questions.md`, `arbiter/`, `tasks/`, `review.md`) are mirrored as plain gitignored files under `planning/run/active/<slug>/` on `main`, and the built-in `.harness/bin/harness mcp` server (auto-wired into `.mcp.json` and `opencode.json`, hard-disabled for headless automated agents) exposes `harness_status`, `harness_read_run`, `harness_write_brief`, `harness_plan`, `harness_execute`, `harness_resolve_question`, and `harness_sync_specs`.
+- Monitor, sync, triage, merge, and clean: `scripts/run-plan.sh status`, `scripts/run-plan.sh sync-specs [<slug>|--all]`, `scripts/run-plan.sh answer --all` (or `--run <slug>`), `scripts/run-plan.sh merge <slug>`, and `scripts/run-plan.sh clean <slug>`.
 - Resource isolation & serialized review: each slot receives `HARNESS_SLOT` / `HARNESS_SLOTS` / `HARNESS_RUN_ID` and runs the stack/project `slotEnvScript` (if configured). Exclusive review stages configured via `reviewLockWhenVerification` serialize automatically via an atomic stage lock, and skip both lock and preflight when the run has no matching `Verification:` tasks.
 
 Everything else is decided by the rules below. Never stop to ask the developer for something the spec, `AGENTS.md`, stack/project rules, or this file already answers.
+
+## Designer
+
+Works interactively with the developer on **`main`** (never inside a worktree slot; guided by the bundled `harness-designer` skill in `.agents/skills/harness-designer/SKILL.md`). Owns `docs/spec/`, `docs/design/`, `docs/spec/DECISIONS.md`, and per-run phase briefs (`planning/run/briefs/<slug>.md`). Never writes production code and never auto-commits on `main`.
+
+- **Handoff to Planner:** after the developer commits updated specs on `main`, write a concise 10–20 line phase brief (`harness_write_brief`) and trigger `harness_plan` (or run `scripts/run-plan.sh --run <slug> plan "<phase>"`).
+- **Plan audit & approval:** inspect the generated plan and tasks via `harness_read_run` (or `planning/run/active/<slug>/`), verify alignment with the design intent, and only trigger `harness_execute(slug: "<slug>", confirmed_by_human: true)` after explicit developer approval.
+- **Question resolution & spec sync:** resolve Planner, Executor, or Reviewer questions by updating `docs/spec/` on `main`, having the developer commit on `main`, and calling `harness_resolve_question` (or pressing Enter in `[c]` / running `scripts/run-plan.sh sync-specs <slug>`) to pull the committed spec changes into `auto/<slug>` and clear `planning/questions/<slug>.md`.
 
 ## Planner
 

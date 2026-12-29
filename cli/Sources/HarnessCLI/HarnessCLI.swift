@@ -21,6 +21,7 @@ struct HarnessCLI: ParsableCommand {
             CleanRunCmd.self,
             FollowLogCmd.self,
             RunPlanCmd.self,
+            MCPCmd.self,
         ]
     )
 }
@@ -509,6 +510,7 @@ struct RunsCmd: ParsableCommand {
             LockRelease.self,
             ListRuns.self,
             Status.self,
+            SyncSpecs.self,
             Merge.self,
             Clean.self,
         ]
@@ -598,6 +600,17 @@ struct RunsCmd: ParsableCommand {
         static let configuration = CommandConfiguration(commandName: "status")
         mutating func run() throws {
             let rc = try RunsManager.status()
+            if rc != 0 { throw ExitCode(rc) }
+        }
+    }
+
+    struct SyncSpecs: ParsableCommand {
+        static let configuration = CommandConfiguration(commandName: "sync-specs")
+        @Argument var slug: String?
+        @Flag(name: .long) var all: Bool = false
+        @Flag(name: .long) var force: Bool = false
+        mutating func run() throws {
+            let rc = try RunsManager.syncSpecs(slug: slug, all: all, force: force)
             if rc != 0 { throw ExitCode(rc) }
         }
     }
@@ -749,6 +762,18 @@ struct RunPlanCmd: ParsableCommand {
 
     mutating func run() throws {
         let rc = try RunPlanOrchestrator.run(arguments: args)
+        if rc != 0 { throw ExitCode(rc) }
+    }
+}
+
+struct MCPCmd: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "mcp",
+        abstract: "Run the built-in STDIO MCP server for Designer <-> Planner communication."
+    )
+
+    mutating func run() throws {
+        let rc = MCPServer.run()
         if rc != 0 { throw ExitCode(rc) }
     }
 }
