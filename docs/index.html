@@ -281,9 +281,9 @@
 
     .scenario-buttons {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 8px;
-      overflow-x: auto;
       padding-bottom: 2px;
     }
 
@@ -538,8 +538,8 @@
             <span class="pill mono">spec-driven multi-agent pipeline</span>
           </div>
           <p class="subtitle">
-            Humans own product specs (<code>docs/spec/</code>), plan approval, and final sign-off.
-            <code>scripts/run-plan.sh</code> orchestrates pluggable AI runners (<code>claude</code>, <code>opencode</code>, <code>agy</code>, <code>gemini</code>, <code>codex</code>, <code>custom</code>) under hard file &amp; shell boundaries.
+            Humans own product specs (<code>docs/spec/</code>) on <code>main</code>, plan approval, and final sign-off.
+            <code>scripts/run-plan.sh</code> (compiled Swift CLI) orchestrates parallel worktree slots and pluggable AI runners (<code>claude</code>, <code>opencode</code>, <code>agy</code>, <code>gemini</code>, <code>codex</code>, <code>custom</code>) under hard file &amp; shell boundaries.
           </p>
         </div>
 
@@ -579,6 +579,7 @@
         <div class="scenario-buttons">
           <button class="btn btn-sm scenario-btn" aria-pressed="true" data-scenario="all">Full Map</button>
           <button class="btn btn-sm scenario-btn" aria-pressed="false" data-scenario="happy">Happy Path</button>
+          <button class="btn btn-sm scenario-btn" aria-pressed="false" data-scenario="parallel">Parallel &amp; Designer MCP</button>
           <button class="btn btn-sm scenario-btn" aria-pressed="false" data-scenario="question">Blocking Question &amp; Arbiter</button>
           <button class="btn btn-sm scenario-btn" aria-pressed="false" data-scenario="review-fix">Review Fix Loop</button>
           <button class="btn btn-sm scenario-btn" aria-pressed="false" data-scenario="qa-round">Sign-off Feedback Loop</button>
@@ -588,7 +589,7 @@
 
       <div class="flow-grid">
         <div class="card diagram-card">
-          <svg id="lifecycle-svg" viewBox="0 0 980 676" style="min-width: 820px" role="img" aria-label="Agent Harness End-to-End Process Diagram">
+          <svg id="lifecycle-svg" viewBox="0 0 1000 696" style="min-width: 680px" role="img" aria-label="Agent Harness End-to-End Process Diagram">
             <defs>
               <marker id="arr-muted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
                 <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--muted)" />
@@ -608,179 +609,183 @@
             </defs>
 
             <!-- Background Phase Bands -->
-            <rect x="14" y="14" width="212" height="275" rx="12" fill="var(--content)" stroke="var(--border)" stroke-dasharray="5 4" />
-            <text x="28" y="36" fill="var(--muted)" font-size="12" font-weight="600">BRANCH: main</text>
+            <rect x="14" y="14" width="224" height="294" rx="12" fill="var(--content)" stroke="var(--border)" stroke-dasharray="5 4" />
+            <text x="28" y="34" fill="var(--muted)" font-size="11.5" font-weight="600">BRANCH: main (Designer stays here)</text>
 
-            <rect x="242" y="14" width="724" height="456" rx="12" fill="var(--content)" stroke="var(--border)" stroke-dasharray="5 4" />
-            <text x="258" y="36" fill="var(--muted)" font-size="12" font-weight="600">BRANCH: auto/YYYYMMDD-HHMM (created by run-plan.sh)</text>
+            <rect x="254" y="14" width="732" height="474" rx="12" fill="var(--content)" stroke="var(--border)" stroke-dasharray="5 4" />
+            <text x="268" y="34" fill="var(--muted)" font-size="11.5" font-weight="600">WORKTREE SLOT: auto/&lt;slug&gt; (../&lt;repo&gt;-wt/slot-1..N) or auto/YYYYMMDD-HHMM</text>
 
-            <rect x="14" y="516" width="712" height="146" rx="12" fill="var(--content)" stroke="var(--border)" stroke-dasharray="5 4" />
-            <text x="28" y="538" fill="var(--muted)" font-size="12" font-weight="600">QUESTION TRIAGE SUBSYSTEM (triggered from Plan, Execute, Review, Sign-off, or manual answer)</text>
+            <rect x="14" y="534" width="724" height="148" rx="12" fill="var(--content)" stroke="var(--border)" stroke-dasharray="5 4" />
+            <text x="28" y="556" fill="var(--muted)" font-size="11.5" font-weight="600">QUESTION TRIAGE &amp; SPEC SYNC (from Plan, Execute, Review, Sign-off, answer, sync-specs)</text>
 
-            <rect x="742" y="516" width="224" height="146" rx="12" fill="var(--content)" stroke="var(--border)" stroke-dasharray="5 4" />
-            <text x="756" y="538" fill="var(--muted)" font-size="12" font-weight="600">BACK ON main</text>
+            <rect x="754" y="534" width="232" height="148" rx="12" fill="var(--content)" stroke="var(--border)" stroke-dasharray="5 4" />
+            <text x="768" y="556" fill="var(--muted)" font-size="11.5" font-weight="600">BACK ON main (CLEAN &amp; ARCHIVE)</text>
 
             <!-- EDGES -->
-            <path class="svg-edge" data-edge="design-plan" d="M 210 105 L 266 105" fill="none" stroke="var(--muted)" stroke-width="1.8" marker-end="url(#arr-muted)" />
-            <text x="238" y="96" text-anchor="middle" fill="var(--muted)" font-size="12">spec</text>
+            <path class="svg-edge" data-edge="design-plan" d="M 224 124 L 272 124" fill="none" stroke="var(--muted)" stroke-width="1.8" marker-end="url(#arr-muted)" />
+            <text x="248" y="114" text-anchor="middle" fill="var(--muted)" font-size="11.5">spec</text>
 
-            <path class="svg-edge" data-edge="plan-gate" d="M 464 105 L 512 105" fill="none" stroke="var(--muted)" stroke-width="1.8" marker-end="url(#arr-muted)" />
+            <path class="svg-edge" data-edge="gate-design" d="M 606 78 L 606 54 L 126 54 L 126 70" fill="none" stroke="var(--primary)" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arr-primary)" />
+            <text x="374" y="48" text-anchor="middle" fill="var(--primary)" font-size="11.5">read-only mirror (active/&lt;slug&gt;/) + harness mcp</text>
 
-            <path class="svg-edge" data-edge="gate-exec" d="M 672 105 L 728 105" fill="none" stroke="var(--success)" stroke-width="1.8" marker-end="url(#arr-ok)" />
-            <text x="700" y="96" text-anchor="middle" fill="var(--success)" font-size="12">OK</text>
+            <path class="svg-edge" data-edge="plan-gate" d="M 474 124 L 522 124" fill="none" stroke="var(--muted)" stroke-width="1.8" marker-end="url(#arr-muted)" />
 
-            <path class="svg-edge" data-edge="exec-check" d="M 840 160 L 840 206" fill="none" stroke="var(--muted)" stroke-width="1.8" marker-end="url(#arr-muted)" />
+            <path class="svg-edge" data-edge="gate-exec" d="M 688 124 L 746 124" fill="none" stroke="var(--success)" stroke-width="1.8" marker-end="url(#arr-ok)" />
+            <text x="717" y="114" text-anchor="middle" fill="var(--success)" font-size="12">OK</text>
 
-            <path class="svg-edge" data-edge="check-loop" d="M 946 250 L 958 250 L 958 115 L 948 115" fill="none" stroke="var(--primary)" stroke-width="1.8" marker-end="url(#arr-primary)" />
-            <text x="954" y="185" text-anchor="end" fill="var(--primary)" font-size="12">next</text>
+            <path class="svg-edge" data-edge="exec-check" d="M 856 176 L 856 222" fill="none" stroke="var(--muted)" stroke-width="1.8" marker-end="url(#arr-muted)" />
 
-            <path class="svg-edge" data-edge="check-spike" d="M 734 250 L 674 250" fill="none" stroke="var(--warning)" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-warn)" />
-            <text x="713" y="268" text-anchor="middle" fill="var(--warning)" font-size="12">spike</text>
+            <path class="svg-edge" data-edge="check-loop" d="M 964 268 L 976 268 L 976 130 L 966 130" fill="none" stroke="var(--primary)" stroke-width="1.8" marker-end="url(#arr-primary)" />
+            <text x="972" y="200" text-anchor="end" fill="var(--primary)" font-size="12">next</text>
 
-            <path class="svg-edge" data-edge="spike-exec" d="M 592 206 L 592 182 L 780 182 L 780 162" fill="none" stroke="var(--warning)" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arr-warn)" />
+            <path class="svg-edge" data-edge="check-spike" d="M 748 268 L 690 268" fill="none" stroke="var(--warning)" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-warn)" />
+            <text x="722" y="286" text-anchor="middle" fill="var(--warning)" font-size="12">spike</text>
 
-            <path class="svg-edge" data-edge="check-review" d="M 840 296 L 840 352" fill="none" stroke="var(--success)" stroke-width="1.8" marker-end="url(#arr-ok)" />
-            <text x="850" y="330" fill="var(--success)" font-size="12">0 pending</text>
+            <path class="svg-edge" data-edge="spike-exec" d="M 606 224 L 606 198 L 796 198 L 796 178" fill="none" stroke="var(--warning)" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arr-warn)" />
 
-            <path class="svg-edge" data-edge="review-fix" d="M 734 388 L 692 388 L 692 135 L 728 135" fill="none" stroke="var(--error)" stroke-width="1.8" marker-end="url(#arr-err)" />
-            <text x="684" y="328" text-anchor="end" fill="var(--error)" font-size="12">VERDICT: fix</text>
-            <text x="684" y="344" text-anchor="end" fill="var(--muted)" font-size="12">(writes fix tasks)</text>
+            <path class="svg-edge" data-edge="check-review" d="M 856 312 L 856 368" fill="none" stroke="var(--success)" stroke-width="1.8" marker-end="url(#arr-ok)" />
+            <text x="866" y="346" fill="var(--success)" font-size="12">0 pending</text>
 
-            <path class="svg-edge" data-edge="review-qa" d="M 734 422 L 502 422" fill="none" stroke="var(--success)" stroke-width="1.8" marker-end="url(#arr-ok)" />
-            <text x="615" y="413" text-anchor="middle" fill="var(--success)" font-size="12">VERDICT: pass</text>
+            <path class="svg-edge" data-edge="review-fix" d="M 748 404 L 706 404 L 706 150 L 746 150" fill="none" stroke="var(--error)" stroke-width="1.8" marker-end="url(#arr-err)" />
+            <text x="698" y="344" text-anchor="end" fill="var(--error)" font-size="12">VERDICT: fix</text>
+            <text x="698" y="360" text-anchor="end" fill="var(--muted)" font-size="12">(writes fix tasks)</text>
 
-            <path class="svg-edge" data-edge="qa-triage" d="M 380 352 L 380 298" fill="none" stroke="var(--warning)" stroke-width="1.8" marker-end="url(#arr-warn)" />
-            <text x="390" y="330" fill="var(--warning)" font-size="12">[f] feedback</text>
+            <path class="svg-edge" data-edge="review-qa" d="M 748 438 L 514 438" fill="none" stroke="var(--success)" stroke-width="1.8" marker-end="url(#arr-ok)" />
+            <text x="631" y="429" text-anchor="middle" fill="var(--success)" font-size="12">VERDICT: pass</text>
 
-            <path class="svg-edge" data-edge="triage-exec" d="M 464 250 L 492 250 L 492 126 L 512 126" fill="none" stroke="var(--warning)" stroke-width="1.8" marker-end="url(#arr-warn)" />
-            <text x="486" y="190" text-anchor="end" fill="var(--warning)" font-size="12">fix tasks</text>
+            <path class="svg-edge" data-edge="qa-triage" d="M 386 370 L 386 314" fill="none" stroke="var(--warning)" stroke-width="1.8" marker-end="url(#arr-warn)" />
+            <text x="396" y="346" fill="var(--warning)" font-size="12">[f] feedback</text>
 
-            <path class="svg-edge" data-edge="qa-merge" d="M 488 454 L 488 494 L 854 494 L 854 556" fill="none" stroke="var(--success)" stroke-width="2" marker-end="url(#arr-ok)" />
-            <text x="676" y="486" text-anchor="middle" fill="var(--success)" font-size="12">[a] Approve &amp; finish (optional wording sweep)</text>
+            <path class="svg-edge" data-edge="triage-exec" d="M 474 268 L 502 268 L 502 144 L 522 144" fill="none" stroke="var(--warning)" stroke-width="1.8" marker-end="url(#arr-warn)" />
+            <text x="496" y="206" text-anchor="end" fill="var(--warning)" font-size="12">fix tasks</text>
 
-            <circle cx="264" cy="470" r="4" fill="var(--warning)" />
-            <path class="svg-edge" data-edge="any-arbiter" d="M 264 474 L 264 494 L 136 494 L 136 556" fill="none" stroke="var(--warning)" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-warn)" />
-            <text x="20" y="486" fill="var(--warning)" font-size="12">Blocking QUESTIONS.md (any stage)</text>
+            <path class="svg-edge" data-edge="qa-merge" d="M 498 472 L 498 512 L 870 512 L 870 574" fill="none" stroke="var(--success)" stroke-width="2" marker-end="url(#arr-ok)" />
+            <text x="690" y="504" text-anchor="middle" fill="var(--success)" font-size="12">[a] Approve &amp; finish (merge auto-cleans planning)</text>
 
-            <path class="svg-edge" data-edge="arbiter-applier" d="M 244 602 L 290 602" fill="none" stroke="var(--muted)" stroke-width="1.8" marker-end="url(#arr-muted)" />
-            <path class="svg-edge" data-edge="applier-resume" d="M 490 602 L 530 602" fill="none" stroke="var(--muted)" stroke-width="1.8" marker-end="url(#arr-muted)" />
+            <circle cx="274" cy="488" r="4" fill="var(--warning)" />
+            <path class="svg-edge" data-edge="any-arbiter" d="M 274 492 L 274 512 L 136 512 L 136 574" fill="none" stroke="var(--warning)" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-warn)" />
+            <text x="20" y="504" fill="var(--warning)" font-size="12">Blocking questions (any stage)</text>
+
+            <path class="svg-edge" data-edge="arbiter-applier" d="M 244 621 L 286 621" fill="none" stroke="var(--muted)" stroke-width="1.8" marker-end="url(#arr-muted)" />
+            <path class="svg-edge" data-edge="applier-resume" d="M 496 621 L 532 621" fill="none" stroke="var(--muted)" stroke-width="1.8" marker-end="url(#arr-muted)" />
 
             <!-- NODES -->
-            <g class="svg-node" data-node="setup" transform="translate(28, 192)">
-              <rect class="node-border" width="182" height="82" rx="10" fill="var(--card)" stroke="var(--chart-4)" stroke-width="1.8" />
-              <rect width="182" height="82" rx="10" fill="var(--chart-4)" fill-opacity="0.10" pointer-events="none" />
-              <text x="12" y="24" fill="var(--chart-4)" font-size="12" font-weight="700">0. SETUP &amp; SYNC</text>
-              <text x="12" y="44" fill="var(--fg)" font-size="13" font-weight="600">harness init + sync</text>
-              <text x="12" y="64" class="mono" fill="var(--muted)" font-size="12">.harness/ &amp; harness.json</text>
+            <g class="svg-node" data-node="setup" transform="translate(28, 210)">
+              <rect class="node-border" width="196" height="84" rx="10" fill="var(--card)" stroke="var(--chart-4)" stroke-width="1.8" />
+              <rect width="196" height="84" rx="10" fill="var(--chart-4)" fill-opacity="0.10" pointer-events="none" />
+              <text x="12" y="24" fill="var(--chart-4)" font-size="11.5" font-weight="700">0. SETUP &amp; SYNC</text>
+              <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">harness init + sync</text>
+              <text x="12" y="66" class="mono" fill="var(--muted)" font-size="11.5">.harness/ &amp; harness.json</text>
             </g>
 
-            <g class="svg-node" data-node="design" transform="translate(28, 56)">
-              <rect class="node-border" width="182" height="102" rx="10" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.8" />
-              <rect width="182" height="102" rx="10" fill="var(--chart-1)" fill-opacity="0.12" pointer-events="none" />
-              <text x="12" y="24" fill="var(--chart-1)" font-size="12" font-weight="700">1. DESIGN (HUMAN)</text>
-              <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">Write / Update Specs</text>
-              <text x="12" y="66" class="mono" fill="var(--muted)" font-size="12">docs/spec/*.md</text>
-              <text x="12" y="84" class="mono" fill="var(--muted)" font-size="12">design-brief.md (opt)</text>
+            <g class="svg-node" data-node="design" transform="translate(28, 72)">
+              <rect class="node-border" width="196" height="104" rx="10" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.8" />
+              <rect width="196" height="104" rx="10" fill="var(--chart-1)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--chart-1)" font-size="11.5" font-weight="700">1. DESIGN (MAIN ONLY)</text>
+              <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">Specs, Briefs &amp; MCP</text>
+              <text x="12" y="66" class="mono" fill="var(--muted)" font-size="11.5">docs/spec/ + briefs/</text>
+              <text x="12" y="85" class="mono" fill="var(--muted)" font-size="11.5">harness mcp + skill</text>
             </g>
 
-            <g class="svg-node" data-node="plan" transform="translate(268, 56)">
-              <rect class="node-border" width="196" height="102" rx="10" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.8" />
-              <rect width="196" height="102" rx="10" fill="var(--chart-2)" fill-opacity="0.12" pointer-events="none" />
-              <text x="12" y="24" fill="var(--chart-2)" font-size="12" font-weight="700">2. PLAN (PLANNER)</text>
-              <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">run-plan.sh plan</text>
-              <text x="12" y="66" class="mono" fill="var(--muted)" font-size="12">PLAN.md + tasks/pending/</text>
-              <text x="12" y="84" class="mono" fill="var(--muted)" font-size="12">PLANNER_RUNNER/MODEL</text>
+            <g class="svg-node" data-node="plan" transform="translate(274, 72)">
+              <rect class="node-border" width="200" height="104" rx="10" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.8" />
+              <rect width="200" height="104" rx="10" fill="var(--chart-2)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--chart-2)" font-size="11.5" font-weight="700">2. PLAN (PLANNER)</text>
+              <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">run-plan.sh --run plan</text>
+              <text x="12" y="66" class="mono" fill="var(--muted)" font-size="11.5">plans/&lt;slug&gt; + tasks/</text>
+              <text x="12" y="85" class="mono" fill="var(--muted)" font-size="11.5">PLANNER_RUNNER/MODEL</text>
             </g>
 
-            <g class="svg-node" data-node="plan-gate" transform="translate(514, 62)">
-              <rect class="node-border" width="158" height="88" rx="10" fill="var(--card)" stroke="var(--warning)" stroke-width="1.8" />
-              <rect width="158" height="88" rx="10" fill="var(--warning)" fill-opacity="0.12" pointer-events="none" />
-              <text x="12" y="24" fill="var(--warning)" font-size="12" font-weight="700">APPROVAL GATE</text>
+            <g class="svg-node" data-node="plan-gate" transform="translate(524, 78)">
+              <rect class="node-border" width="164" height="92" rx="10" fill="var(--card)" stroke="var(--warning)" stroke-width="1.8" />
+              <rect width="164" height="92" rx="10" fill="var(--warning)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--warning)" font-size="11.5" font-weight="700">APPROVAL GATE</text>
               <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">Human Reviews Plan</text>
-              <text x="12" y="66" fill="var(--muted)" font-size="12">Mandatory before exec</text>
+              <text x="12" y="65" fill="var(--muted)" font-size="11.5">Audit via MCP / mirror</text>
+              <text x="12" y="81" fill="var(--muted)" font-size="11">Mandatory before exec</text>
             </g>
 
-            <g class="svg-node" data-node="execute" transform="translate(734, 56)">
-              <rect class="node-border" width="212" height="102" rx="10" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.8" />
-              <rect width="212" height="102" rx="10" fill="var(--chart-3)" fill-opacity="0.12" pointer-events="none" />
-              <text x="12" y="24" fill="var(--chart-3)" font-size="12" font-weight="700">3. EXECUTE (CODING/TEST)</text>
+            <g class="svg-node" data-node="execute" transform="translate(748, 72)">
+              <rect class="node-border" width="216" height="104" rx="10" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.8" />
+              <rect width="216" height="104" rx="10" fill="var(--chart-3)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--chart-3)" font-size="11.5" font-weight="700">3. EXECUTE (CODING/TEST)</text>
               <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">Executor / Tester</text>
               <text x="12" y="66" fill="var(--muted)" font-size="12">1 task / fresh session</text>
-              <text x="12" y="84" fill="var(--muted)" font-size="12">dep order + escalation</text>
+              <text x="12" y="85" fill="var(--muted)" font-size="12">dep order + escalation</text>
             </g>
 
-            <g class="svg-node" data-node="check-commit" transform="translate(734, 208)">
-              <rect class="node-border" width="212" height="88" rx="10" fill="var(--card)" stroke="var(--chart-4)" stroke-width="1.8" />
-              <rect width="212" height="88" rx="10" fill="var(--chart-4)" fill-opacity="0.12" pointer-events="none" />
-              <text x="12" y="24" fill="var(--chart-4)" font-size="12" font-weight="700">SCRIPTED GATES</text>
+            <g class="svg-node" data-node="check-commit" transform="translate(748, 224)">
+              <rect class="node-border" width="216" height="88" rx="10" fill="var(--card)" stroke="var(--chart-4)" stroke-width="1.8" />
+              <rect width="216" height="88" rx="10" fill="var(--chart-4)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--chart-4)" font-size="11.5" font-weight="700">SCRIPTED GATES</text>
               <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">check.sh + Auto-Commit</text>
               <text x="12" y="66" fill="var(--muted)" font-size="12">paths, handover, build/test</text>
             </g>
 
-            <g class="svg-node" data-node="spike" transform="translate(514, 208)">
-              <rect class="node-border" width="158" height="88" rx="10" fill="var(--card)" stroke="var(--warning)" stroke-width="1.8" />
-              <rect width="158" height="88" rx="10" fill="var(--warning)" fill-opacity="0.12" pointer-events="none" />
-              <text x="12" y="24" fill="var(--warning)" font-size="12" font-weight="700">SPIKE GATE</text>
+            <g class="svg-node" data-node="spike" transform="translate(524, 224)">
+              <rect class="node-border" width="164" height="88" rx="10" fill="var(--card)" stroke="var(--warning)" stroke-width="1.8" />
+              <rect width="164" height="88" rx="10" fill="var(--warning)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--warning)" font-size="11.5" font-weight="700">SPIKE GATE</text>
               <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">Pause Execute</text>
               <text x="12" y="66" fill="var(--muted)" font-size="12">Verify spike QA first</text>
             </g>
 
-            <g class="svg-node" data-node="review" transform="translate(734, 354)">
-              <rect class="node-border" width="212" height="100" rx="10" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.8" />
-              <rect width="212" height="100" rx="10" fill="var(--chart-2)" fill-opacity="0.12" pointer-events="none" />
-              <text x="12" y="24" fill="var(--chart-2)" font-size="12" font-weight="700">4. REVIEW (REVIEWER)</text>
+            <g class="svg-node" data-node="review" transform="translate(748, 370)">
+              <rect class="node-border" width="216" height="102" rx="10" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.8" />
+              <rect width="216" height="102" rx="10" fill="var(--chart-2)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--chart-2)" font-size="11.5" font-weight="700">4. REVIEW (REVIEWER)</text>
               <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">Audit + UI Tests</text>
               <text x="12" y="66" fill="var(--muted)" font-size="12">diff, previews, Sign-off Brief</text>
-              <text x="12" y="84" class="mono" fill="var(--muted)" font-size="12">pass | fix | needs-dev</text>
+              <text x="12" y="85" class="mono" fill="var(--muted)" font-size="11.5">pass | fix | needs-dev</text>
             </g>
 
-            <g class="svg-node" data-node="qa" transform="translate(290, 354)">
-              <rect class="node-border" width="210" height="100" rx="10" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.8" />
-              <rect width="210" height="100" rx="10" fill="var(--chart-1)" fill-opacity="0.12" pointer-events="none" />
-              <text x="12" y="24" fill="var(--chart-1)" font-size="12" font-weight="700">5. SIGN-OFF (HUMAN)</text>
+            <g class="svg-node" data-node="qa" transform="translate(298, 370)">
+              <rect class="node-border" width="214" height="102" rx="10" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.8" />
+              <rect width="214" height="102" rx="10" fill="var(--chart-1)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--chart-1)" font-size="11.5" font-weight="700">5. SIGN-OFF (HUMAN)</text>
               <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">Brief &amp; Smoke Test</text>
-              <text x="12" y="66" class="mono" fill="var(--muted)" font-size="12">[a] approve | [f] feedback</text>
-              <text x="12" y="84" class="mono" fill="var(--muted)" font-size="12">run-plan.sh signoff</text>
+              <text x="12" y="66" class="mono" fill="var(--muted)" font-size="11.5">[a] approve | [f] feedback</text>
+              <text x="12" y="85" class="mono" fill="var(--muted)" font-size="11.5">run-plan.sh signoff</text>
             </g>
 
-            <g class="svg-node" data-node="qa-triage" transform="translate(268, 208)">
-              <rect class="node-border" width="196" height="88" rx="10" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.8" />
-              <rect width="196" height="88" rx="10" fill="var(--chart-2)" fill-opacity="0.12" pointer-events="none" />
-              <text x="12" y="24" fill="var(--chart-2)" font-size="12" font-weight="700">5b. FEEDBACK PLANNER</text>
+            <g class="svg-node" data-node="qa-triage" transform="translate(274, 224)">
+              <rect class="node-border" width="200" height="88" rx="10" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.8" />
+              <rect width="200" height="88" rx="10" fill="var(--chart-2)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--chart-2)" font-size="11.5" font-weight="700">5b. FEEDBACK PLANNER</text>
               <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">Fix + Regression Tests</text>
-              <text x="12" y="66" class="mono" fill="var(--muted)" font-size="12">FEEDBACK.md / --resume</text>
+              <text x="12" y="66" class="mono" fill="var(--muted)" font-size="11.5">FEEDBACK / --resume</text>
             </g>
 
-            <g class="svg-node" data-node="arbiter" transform="translate(28, 558)">
-              <rect class="node-border" width="216" height="88" rx="10" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.8" />
-              <rect width="216" height="88" rx="10" fill="var(--chart-2)" fill-opacity="0.12" pointer-events="none" />
-              <text x="12" y="24" fill="var(--chart-2)" font-size="12" font-weight="700">SPEC ARBITER (READ-ONLY)</text>
+            <g class="svg-node" data-node="arbiter" transform="translate(28, 576)">
+              <rect class="node-border" width="216" height="90" rx="10" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.8" />
+              <rect width="216" height="90" rx="10" fill="var(--chart-2)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--chart-2)" font-size="11.5" font-weight="700">SPEC ARBITER (READ-ONLY)</text>
               <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">Triage Blocking Question</text>
-              <text x="12" y="66" class="mono" fill="var(--muted)" font-size="12">resolved vs needs-human</text>
+              <text x="12" y="66" class="mono" fill="var(--muted)" font-size="11.5">resolved vs needs-human</text>
             </g>
 
-            <g class="svg-node" data-node="applier" transform="translate(292, 558)">
-              <rect class="node-border" width="198" height="88" rx="10" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.8" />
-              <rect width="198" height="88" rx="10" fill="var(--chart-1)" fill-opacity="0.12" pointer-events="none" />
-              <text x="12" y="24" fill="var(--chart-1)" font-size="12" font-weight="700">HUMAN + SPEC APPLIER</text>
-              <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">[1..N] / [c] / [d] / [s]</text>
-              <text x="12" y="66" fill="var(--muted)" font-size="12">Patches docs/spec &amp; commits</text>
+            <g class="svg-node" data-node="applier" transform="translate(288, 576)">
+              <rect class="node-border" width="208" height="90" rx="10" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.8" />
+              <rect width="208" height="90" rx="10" fill="var(--chart-1)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--chart-1)" font-size="11.5" font-weight="700">HUMAN + SPEC APPLIER</text>
+              <text x="12" y="45" fill="var(--fg)" font-size="12.5" font-weight="600">[1..N] / [c] main / [d] / [s]</text>
+              <text x="12" y="66" fill="var(--muted)" font-size="12">Updates spec &amp; syncs slot</text>
             </g>
 
-            <g class="svg-node" data-node="answer" transform="translate(532, 558)">
-              <rect class="node-border" width="180" height="88" rx="10" fill="var(--card)" stroke="var(--chart-4)" stroke-width="1.8" />
-              <rect width="180" height="88" rx="10" fill="var(--chart-4)" fill-opacity="0.12" pointer-events="none" />
-              <text x="12" y="24" fill="var(--chart-4)" font-size="12" font-weight="700">BATCH SWEEP</text>
-              <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">run-plan.sh answer</text>
-              <text x="12" y="66" fill="var(--muted)" font-size="12">Parked + wording notes</text>
+            <g class="svg-node" data-node="answer" transform="translate(534, 576)">
+              <rect class="node-border" width="190" height="90" rx="10" fill="var(--card)" stroke="var(--chart-4)" stroke-width="1.8" />
+              <rect width="190" height="90" rx="10" fill="var(--chart-4)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--chart-4)" font-size="11.5" font-weight="700">BATCH SWEEP &amp; SYNC</text>
+              <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">answer / sync-specs</text>
+              <text x="12" y="66" fill="var(--muted)" font-size="12">Parked, wording &amp; sync</text>
             </g>
 
-            <g class="svg-node" data-node="merge" transform="translate(756, 558)">
-              <rect class="node-border" width="196" height="88" rx="10" fill="var(--card)" stroke="var(--success)" stroke-width="1.8" />
-              <rect width="196" height="88" rx="10" fill="var(--success)" fill-opacity="0.12" pointer-events="none" />
-              <text x="12" y="24" fill="var(--success)" font-size="12" font-weight="700">6. MERGE &amp; CLEAN</text>
-              <text x="12" y="45" fill="var(--fg)" font-size="13" font-weight="600">git merge + clean-run</text>
-              <text x="12" y="66" fill="var(--muted)" font-size="12">Archives run.log, wipes tmp</text>
+            <g class="svg-node" data-node="merge" transform="translate(768, 576)">
+              <rect class="node-border" width="204" height="90" rx="10" fill="var(--card)" stroke="var(--success)" stroke-width="1.8" />
+              <rect width="204" height="90" rx="10" fill="var(--success)" fill-opacity="0.12" pointer-events="none" />
+              <text x="12" y="24" fill="var(--success)" font-size="11.5" font-weight="700">6. MERGE &amp; CLEAN</text>
+              <text x="12" y="45" fill="var(--fg)" font-size="12.5" font-weight="600">run-plan.sh merge &lt;slug&gt;</text>
+              <text x="12" y="66" fill="var(--muted)" font-size="12">Auto-clean + last 10 logs</text>
             </g>
           </svg>
         </div>
@@ -806,7 +811,7 @@
             <h2>Inside <code class="mono">run_task()</code> — Single Task State Machine</h2>
             <p class="subtitle">How <code>scripts/run-plan.sh execute</code> runs one pending task from selection to auto-commit or park.</p>
           </div>
-          <svg viewBox="0 0 580 700" style="min-width: 490px" role="img" aria-label="Single task execution state machine">
+          <svg viewBox="0 0 580 726" style="min-width: 490px" role="img" aria-label="Single task execution state machine">
             <defs>
               <marker id="arr2-m" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                 <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--muted)" />
@@ -828,70 +833,72 @@
 
             <line x1="225" y1="72" x2="225" y2="100" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arr2-m)" />
 
-            <rect x="64" y="102" width="322" height="68" rx="9" fill="var(--content)" stroke="var(--chart-3)" stroke-width="1.6" />
-            <text x="78" y="124" fill="var(--chart-3)" font-size="12" font-weight="700">2. FRESH RUNNER SESSION</text>
-            <text x="78" y="142" fill="var(--fg)" font-size="12">Tester → TESTER_RUNNER/MODEL, else EXECUTOR_*</text>
-            <text x="78" y="159" fill="var(--muted)" font-size="12">Attempt &gt; MAX_ATTEMPTS → ESCALATION_RUNNER/MODEL</text>
+            <rect x="64" y="102" width="322" height="82" rx="9" fill="var(--content)" stroke="var(--chart-3)" stroke-width="1.6" />
+            <text x="78" y="123" fill="var(--chart-3)" font-size="12" font-weight="700">2. FRESH RUNNER SESSION</text>
+            <text x="78" y="141" fill="var(--fg)" font-size="11.5">Tester → TESTER_*, else EXECUTOR_*</text>
+            <text x="78" y="158" fill="var(--muted)" font-size="11.5">Attempt &gt; MAX_ATTEMPTS → ESCALATION_*</text>
+            <text x="78" y="174" class="mono" fill="var(--muted)" font-size="10.5">HARNESS_HEADLESS=1 (harness mcp disabled)</text>
 
-            <line x1="225" y1="170" x2="225" y2="198" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arr2-m)" />
+            <line x1="225" y1="184" x2="225" y2="212" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arr2-m)" />
 
-            <rect x="64" y="200" width="322" height="62" rx="9" fill="var(--content)" stroke="var(--warning)" stroke-width="1.6" />
-            <text x="78" y="222" fill="var(--warning)" font-size="12" font-weight="700">3. CHECK questions_sum()</text>
-            <text x="78" y="241" fill="var(--fg)" font-size="12">New blocking entry in QUESTIONS.md?</text>
-            <text x="78" y="255" fill="var(--muted)" font-size="12">(Severity: wording is logged &amp; skipped for later)</text>
+            <rect x="64" y="214" width="322" height="62" rx="9" fill="var(--content)" stroke="var(--warning)" stroke-width="1.6" />
+            <text x="78" y="236" fill="var(--warning)" font-size="12" font-weight="700">3. CHECK questions_sum()</text>
+            <text x="78" y="254" fill="var(--fg)" font-size="11.5">New blocker in QUESTIONS / questions/&lt;slug&gt;?</text>
+            <text x="78" y="269" fill="var(--muted)" font-size="11">(Severity: wording is logged &amp; skipped for later)</text>
 
-            <line x1="386" y1="231" x2="420" y2="231" stroke="var(--warning)" stroke-width="1.6" marker-end="url(#arr2-warn)" />
-            <rect x="422" y="198" width="146" height="66" rx="9" fill="var(--content)" stroke="var(--chart-2)" stroke-width="1.6" />
-            <text x="434" y="220" fill="var(--chart-2)" font-size="12" font-weight="700">Spec Arbiter</text>
-            <text x="434" y="238" fill="var(--fg)" font-size="12">Resolved → retry</text>
-            <text x="434" y="254" fill="var(--muted)" font-size="12">Skip → park()</text>
+            <line x1="386" y1="245" x2="420" y2="245" stroke="var(--warning)" stroke-width="1.6" marker-end="url(#arr2-warn)" />
+            <rect x="422" y="212" width="146" height="66" rx="9" fill="var(--content)" stroke="var(--chart-2)" stroke-width="1.6" />
+            <text x="434" y="234" fill="var(--chart-2)" font-size="12" font-weight="700">Spec Arbiter</text>
+            <text x="434" y="252" fill="var(--fg)" font-size="12">Resolved → retry</text>
+            <text x="434" y="268" fill="var(--muted)" font-size="12">Skip → park()</text>
 
-            <line x1="225" y1="262" x2="225" y2="292" stroke="var(--success)" stroke-width="1.6" marker-end="url(#arr2-ok)" />
-            <text x="235" y="282" fill="var(--success)" font-size="12">No new blockers</text>
+            <line x1="225" y1="276" x2="225" y2="306" stroke="var(--success)" stroke-width="1.6" marker-end="url(#arr2-ok)" />
+            <text x="235" y="296" fill="var(--success)" font-size="12">No new blockers</text>
 
-            <rect x="64" y="294" width="322" height="58" rx="9" fill="var(--content)" stroke="var(--chart-4)" stroke-width="1.6" />
-            <text x="78" y="316" fill="var(--chart-4)" font-size="12" font-weight="700">4. VERIFY PATH BOUNDARIES</text>
-            <text x="78" y="335" fill="var(--fg)" font-size="12">harness config verify-paths &lt;role&gt; &lt;task&gt;</text>
+            <rect x="64" y="308" width="322" height="58" rx="9" fill="var(--content)" stroke="var(--chart-4)" stroke-width="1.6" />
+            <text x="78" y="330" fill="var(--chart-4)" font-size="12" font-weight="700">4. VERIFY PATH BOUNDARIES</text>
+            <text x="78" y="349" class="mono" fill="var(--fg)" font-size="11.5">harness config verify-paths &lt;role&gt; &lt;task&gt;</text>
 
-            <line x1="225" y1="352" x2="225" y2="380" stroke="var(--success)" stroke-width="1.6" marker-end="url(#arr2-ok)" />
+            <line x1="225" y1="366" x2="225" y2="394" stroke="var(--success)" stroke-width="1.6" marker-end="url(#arr2-ok)" />
 
-            <rect x="64" y="382" width="322" height="54" rx="9" fill="var(--content)" stroke="var(--chart-4)" stroke-width="1.6" />
-            <text x="78" y="404" fill="var(--chart-4)" font-size="12" font-weight="700">5. HANDOVER PRESENT</text>
-            <text x="78" y="422" fill="var(--fg)" font-size="12">Task file contains "## Handover" section</text>
+            <rect x="64" y="396" width="322" height="54" rx="9" fill="var(--content)" stroke="var(--chart-4)" stroke-width="1.6" />
+            <text x="78" y="418" fill="var(--chart-4)" font-size="12" font-weight="700">5. HANDOVER PRESENT</text>
+            <text x="78" y="436" fill="var(--fg)" font-size="12">Task file contains "## Handover" section</text>
 
-            <line x1="225" y1="436" x2="225" y2="464" stroke="var(--success)" stroke-width="1.6" marker-end="url(#arr2-ok)" />
+            <line x1="225" y1="450" x2="225" y2="478" stroke="var(--success)" stroke-width="1.6" marker-end="url(#arr2-ok)" />
 
-            <rect x="64" y="466" width="322" height="84" rx="9" fill="var(--content)" stroke="var(--chart-4)" stroke-width="1.6" />
-            <text x="78" y="488" fill="var(--chart-4)" font-size="12" font-weight="700">6. CHECK.SH (+ UI-TEST.SH)</text>
-            <text x="78" y="507" fill="var(--fg)" font-size="12">sync --check + 4k token budget + build.sh + test.sh</text>
-            <text x="78" y="524" fill="var(--muted)" font-size="12">• Deferred tests → check.sh --build-only</text>
-            <text x="78" y="541" fill="var(--muted)" font-size="12">• ui-test (S1, S2) → ui-test.sh --only S1,S2</text>
+            <rect x="64" y="480" width="322" height="84" rx="9" fill="var(--content)" stroke="var(--chart-4)" stroke-width="1.6" />
+            <text x="78" y="502" fill="var(--chart-4)" font-size="12" font-weight="700">6. CHECK.SH (+ UI-TEST.SH)</text>
+            <text x="78" y="521" fill="var(--fg)" font-size="12">sync --check + 4k token budget + build.sh + test.sh</text>
+            <text x="78" y="538" fill="var(--muted)" font-size="12">• Deferred tests → check.sh --build-only</text>
+            <text x="78" y="555" fill="var(--muted)" font-size="12">• ui-test (S1, S2) → ui-test.sh --only S1,S2</text>
 
             <!-- Fail loop on LEFT margin -->
-            <path d="M 64 323 L 34 323" fill="none" stroke="var(--error)" stroke-width="1.5" stroke-dasharray="4 3" />
-            <path d="M 64 409 L 34 409" fill="none" stroke="var(--error)" stroke-width="1.5" stroke-dasharray="4 3" />
-            <path d="M 64 508 L 34 508 L 34 136 L 62 136" fill="none" stroke="var(--error)" stroke-width="1.8" marker-end="url(#arr2-err)" />
-            <text x="20" y="340" text-anchor="middle" fill="var(--error)" font-size="12" font-weight="600" transform="rotate(-90 20 340)">Fail → retry with feedback</text>
+            <path d="M 64 337 L 34 337" fill="none" stroke="var(--error)" stroke-width="1.5" stroke-dasharray="4 3" />
+            <path d="M 64 423 L 34 423" fill="none" stroke="var(--error)" stroke-width="1.5" stroke-dasharray="4 3" />
+            <path d="M 64 522 L 34 522 L 34 143 L 62 143" fill="none" stroke="var(--error)" stroke-width="1.8" marker-end="url(#arr2-err)" />
+            <text x="20" y="348" text-anchor="middle" fill="var(--error)" font-size="12" font-weight="600" transform="rotate(-90 20 348)">Fail → retry with feedback</text>
 
             <!-- Exhausted attempts -->
-            <path d="M 386 508 L 495 508 L 495 582" fill="none" stroke="var(--error)" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arr2-err)" />
-            <text x="495" y="498" text-anchor="middle" fill="var(--error)" font-size="12">after escalation</text>
-            <rect x="422" y="584" width="146" height="96" rx="9" fill="var(--content)" stroke="var(--error)" stroke-width="1.6" />
-            <text x="434" y="604" fill="var(--error)" font-size="12" font-weight="700">MAX EXHAUSTED</text>
-            <text x="434" y="622" fill="var(--fg)" font-size="12">Notify Human:</text>
-            <text x="434" y="639" class="mono" fill="var(--muted)" font-size="12">[Enter] retry</text>
-            <text x="434" y="655" class="mono" fill="var(--muted)" font-size="12">[s] park &amp; skip</text>
-            <text x="434" y="671" class="mono" fill="var(--muted)" font-size="12">[q] park &amp; stop</text>
+            <path d="M 386 522 L 495 522 L 495 600" fill="none" stroke="var(--error)" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arr2-err)" />
+            <text x="495" y="512" text-anchor="middle" fill="var(--error)" font-size="12">after escalation</text>
+            <rect x="422" y="602" width="146" height="98" rx="9" fill="var(--content)" stroke="var(--error)" stroke-width="1.6" />
+            <text x="434" y="622" fill="var(--error)" font-size="12" font-weight="700">MAX EXHAUSTED</text>
+            <text x="434" y="640" fill="var(--fg)" font-size="12">Notify Human:</text>
+            <text x="434" y="657" class="mono" fill="var(--muted)" font-size="12">[Enter] retry</text>
+            <text x="434" y="673" class="mono" fill="var(--muted)" font-size="12">[s] park &amp; skip</text>
+            <text x="434" y="689" class="mono" fill="var(--muted)" font-size="12">[q] park &amp; stop</text>
 
-            <line x1="225" y1="550" x2="225" y2="584" stroke="var(--success)" stroke-width="1.8" marker-end="url(#arr2-ok)" />
-            <text x="235" y="572" fill="var(--success)" font-size="12">All checks pass</text>
+            <line x1="225" y1="564" x2="225" y2="600" stroke="var(--success)" stroke-width="1.8" marker-end="url(#arr2-ok)" />
+            <text x="235" y="586" fill="var(--success)" font-size="12">All checks pass</text>
 
-            <rect x="64" y="586" width="322" height="92" rx="9" fill="var(--content)" stroke="var(--success)" stroke-width="1.8" />
-            <rect x="64" y="586" width="322" height="92" rx="9" fill="var(--success)" fill-opacity="0.10" />
-            <text x="78" y="608" fill="var(--success)" font-size="12" font-weight="700">7. AUTO-COMMIT &amp; ADVANCE</text>
-            <text x="78" y="627" fill="var(--fg)" font-size="12">git mv task → planning/tasks/done/ &amp; git commit</text>
-            <text x="78" y="645" fill="var(--muted)" font-size="12">status.tsv = done • If spike → stop execute</text>
-            <text x="78" y="663" fill="var(--muted)" font-size="12">When 0 pending remain → auto-run review()</text>
+            <rect x="64" y="602" width="322" height="106" rx="9" fill="var(--content)" stroke="var(--success)" stroke-width="1.8" />
+            <rect x="64" y="602" width="322" height="106" rx="9" fill="var(--success)" fill-opacity="0.10" />
+            <text x="78" y="623" fill="var(--success)" font-size="12" font-weight="700">7. AUTO-COMMIT &amp; ADVANCE</text>
+            <text x="78" y="642" fill="var(--fg)" font-size="12">git mv task → planning/tasks/done/ &amp; git commit</text>
+            <text x="78" y="660" fill="var(--muted)" font-size="11.5">Mirrors active/&lt;slug&gt;/ on main • spike → stop execute</text>
+            <text x="78" y="677" fill="var(--muted)" font-size="11.5">0 pending → auto-run review() (serialized lock</text>
+            <text x="78" y="693" fill="var(--muted)" font-size="11.5">when reviewLockWhenVerification matches)</text>
           </svg>
         </div>
 
@@ -900,7 +907,7 @@
             <h2>Spec Arbiter &amp; Spec Applier — Question Resolution</h2>
             <p class="subtitle">Filters false blockers silently and keeps all product decisions strictly human-approved (<code>harness arbiter</code>).</p>
           </div>
-          <svg viewBox="0 0 540 690" style="min-width: 460px" role="img" aria-label="Spec Arbiter and Spec Applier decision flow">
+          <svg viewBox="0 0 540 726" style="min-width: 460px" role="img" aria-label="Spec Arbiter and Spec Applier decision flow">
             <defs>
               <marker id="arr3-m" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                 <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--muted)" />
@@ -917,17 +924,17 @@
             </defs>
 
             <rect x="20" y="14" width="500" height="62" rx="9" fill="var(--content)" stroke="var(--warning)" stroke-width="1.6" />
-            <text x="34" y="36" fill="var(--warning)" font-size="12" font-weight="700">ENTRY: NEW ENTRY IN planning/QUESTIONS.md</text>
+            <text x="34" y="36" fill="var(--warning)" font-size="12" font-weight="700">ENTRY: QUESTIONS.md / planning/questions/&lt;slug&gt;.md</text>
             <text x="34" y="55" fill="var(--fg)" font-size="12">Raised by Planner, Executor, Tester, or Reviewer</text>
 
             <path d="M 140 76 L 140 112" fill="none" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arr3-m)" />
             <path d="M 380 76 L 380 112" fill="none" stroke="var(--warning)" stroke-width="1.6" marker-end="url(#arr3-warn)" />
 
-            <rect x="20" y="114" width="230" height="82" rx="9" fill="var(--content)" stroke="var(--border)" stroke-width="1.6" />
+            <rect x="20" y="114" width="230" height="84" rx="9" fill="var(--content)" stroke="var(--border)" stroke-width="1.6" />
             <text x="34" y="136" fill="var(--muted)" font-size="12" font-weight="700">Severity: wording</text>
             <text x="34" y="155" fill="var(--fg)" font-size="12">Does NOT interrupt the run.</text>
-            <text x="34" y="172" fill="var(--muted)" font-size="12">Accumulates for batch sweep:</text>
-            <text x="34" y="187" class="mono" fill="var(--primary)" font-size="12">run-plan.sh answer [a]</text>
+            <text x="34" y="172" fill="var(--muted)" font-size="12">Sweep via answer [a] or</text>
+            <text x="34" y="188" class="mono" fill="var(--primary)" font-size="11">harness_resolve_question</text>
 
             <rect x="270" y="114" width="250" height="96" rx="9" fill="var(--content)" stroke="var(--chart-2)" stroke-width="1.8" />
             <rect x="270" y="114" width="250" height="96" rx="9" fill="var(--chart-2)" fill-opacity="0.10" />
@@ -956,26 +963,28 @@
             <text x="284" y="301" fill="var(--fg)" font-size="12">Arbiter drafts Option 1..N +</text>
             <text x="284" y="317" fill="var(--fg)" font-size="12">tradeoffs &amp; exact spec patches.</text>
             <text x="284" y="336" fill="var(--muted)" font-size="12">(No TTY? Auto-parks task for</text>
-            <text x="284" y="352" class="mono" fill="var(--muted)" font-size="12">scripts/run-plan.sh answer)</text>
+            <text x="284" y="352" class="mono" fill="var(--muted)" font-size="11.5">run-plan.sh answer [--all])</text>
 
             <path d="M 395 366 L 395 398" fill="none" stroke="var(--primary)" stroke-width="1.6" marker-end="url(#arr3-p)" />
 
-            <rect x="20" y="400" width="500" height="62" rx="9" fill="var(--content)" stroke="var(--chart-2)" stroke-width="1.6" />
-            <text x="34" y="422" class="mono" fill="var(--chart-2)" font-size="12" font-weight="700">[1..N] APPLY OPTION → SPEC APPLIER (no shell)</text>
-            <text x="34" y="441" fill="var(--fg)" font-size="12">Patches target spec + DECISIONS.md (if ruling), removes question,</text>
-            <text x="34" y="455" fill="var(--muted)" font-size="12">commits only diff since snapshot-tree, resumes task keeping WIP.</text>
+            <rect x="20" y="400" width="500" height="68" rx="9" fill="var(--content)" stroke="var(--chart-2)" stroke-width="1.6" />
+            <text x="34" y="421" class="mono" fill="var(--chart-2)" font-size="12" font-weight="700">[1..N] APPLY OPTION → SPEC APPLIER (no shell, no MCP)</text>
+            <text x="34" y="440" fill="var(--fg)" font-size="12">Patches target spec + DECISIONS.md (if ruling), removes question,</text>
+            <text x="34" y="456" fill="var(--muted)" font-size="12">commits only diff since snapshot-tree, resumes task keeping WIP.</text>
 
-            <rect x="20" y="474" width="500" height="58" rx="9" fill="var(--content)" stroke="var(--chart-1)" stroke-width="1.6" />
-            <text x="34" y="496" class="mono" fill="var(--chart-1)" font-size="12" font-weight="700">[c] COPY BRIEF FOR DESIGN CHAT</text>
-            <text x="34" y="515" fill="var(--fg)" font-size="12">Copies synced brief (incl. spec commits since base) → edit &amp; Enter.</text>
+            <rect x="20" y="480" width="500" height="76" rx="9" fill="var(--content)" stroke="var(--chart-1)" stroke-width="1.6" />
+            <text x="34" y="501" class="mono" fill="var(--chart-1)" font-size="12" font-weight="700">[c] DESIGN CHAT ON main + AUTO-SYNC</text>
+            <text x="34" y="520" fill="var(--fg)" font-size="12">Update &amp; commit docs/spec/ on main (Designer never opens worktree).</text>
+            <text x="34" y="537" fill="var(--muted)" font-size="11.5">Press Enter, call harness_resolve_question MCP, or run sync-specs</text>
+            <text x="34" y="551" fill="var(--muted)" font-size="11.5">to pull committed specs into auto/&lt;slug&gt; &amp; clear questions/&lt;slug&gt;.md.</text>
 
-            <rect x="20" y="544" width="500" height="58" rx="9" fill="var(--content)" stroke="var(--chart-2)" stroke-width="1.6" />
-            <text x="34" y="566" class="mono" fill="var(--chart-2)" font-size="12" font-weight="700">[d] DISCUSS INLINE (configured ARBITER_RUNNER)</text>
-            <text x="34" y="585" fill="var(--fg)" font-size="12">Interactive chat right in terminal → agrees &amp; patches → auto-commits.</text>
+            <rect x="20" y="568" width="500" height="62" rx="9" fill="var(--content)" stroke="var(--chart-2)" stroke-width="1.6" />
+            <text x="34" y="590" class="mono" fill="var(--chart-2)" font-size="12" font-weight="700">[d] DISCUSS INLINE (configured ARBITER_RUNNER)</text>
+            <text x="34" y="609" fill="var(--fg)" font-size="12">Interactive chat right in terminal → agrees &amp; patches → auto-commits.</text>
 
-            <rect x="20" y="614" width="500" height="58" rx="9" fill="var(--content)" stroke="var(--border)" stroke-width="1.6" />
-            <text x="34" y="636" class="mono" fill="var(--muted)" font-size="12" font-weight="700">[s] SKIP &amp; PARK  /  [q] STOP RUN</text>
-            <text x="34" y="655" fill="var(--fg)" font-size="12">Commits QUESTIONS.md, stashes WIP, continues independent tasks (or exits).</text>
+            <rect x="20" y="642" width="500" height="62" rx="9" fill="var(--content)" stroke="var(--border)" stroke-width="1.6" />
+            <text x="34" y="664" class="mono" fill="var(--muted)" font-size="12" font-weight="700">[s] SKIP &amp; PARK  /  [q] STOP RUN</text>
+            <text x="34" y="683" fill="var(--fg)" font-size="12">Commits questions file, stashes WIP, continues independent tasks (or exits).</text>
           </svg>
         </div>
       </div>
@@ -1015,57 +1024,57 @@
             <tbody id="roles-tbody">
               <tr data-runner="human">
                 <td><strong><span class="dot" style="background: var(--chart-1); margin-right: 6px"></span>Designer</strong></td>
-                <td class="muted">Human + strong chat model</td>
-                <td>Writes <code>docs/spec/</code>, <code>docs/design/</code>, optional <code>planning/run/design-brief.md</code></td>
-                <td class="muted">Does not write production code</td>
-                <td class="mono muted" style="font-size: 12px">Human workflow</td>
+                <td><strong>Strong reasoning</strong><br/><span class="mono muted" style="font-size: 12px">Human + chat model<br/>harness-designer skill + harness mcp</span></td>
+                <td>Works on <code>main</code> only: writes <code>docs/spec/</code>, <code>docs/design/</code>, <code>planning/run/briefs/&lt;slug&gt;.md</code>. Uses <code>harness mcp</code> (<code>harness_status</code>, <code>harness_read_run</code>, <code>harness_write_brief</code>, <code>harness_plan</code>, <code>harness_execute</code>, <code>harness_resolve_question</code>, <code>harness_sync_specs</code>) or read-only mirror <code>planning/run/active/&lt;slug&gt;/</code>.</td>
+                <td class="muted">Never writes production code, never opens worktree folders, never auto-commits on <code>main</code>, never executes without human confirmation (<code>confirmed_by_human</code>).</td>
+                <td class="mono muted" style="font-size: 12px">Human workflow<br/>HARNESS_HEADLESS=1 guard (MCP disabled for automated agents)</td>
               </tr>
               <tr data-runner="plan-audit">
                 <td><strong><span class="dot" style="background: var(--chart-2); margin-right: 6px"></span>Planner</strong></td>
                 <td><strong>Strong reasoning</strong><br/><span class="mono muted" style="font-size: 12px">PLANNER_RUNNER / PLANNER_MODEL</span></td>
-                <td>Read, Grep, Glob, Write, Edit + stack docs MCP. Writes <code>planning/**</code> only (PLAN, pending tasks, QUESTIONS).</td>
-                <td class="muted">No shell. Never edits source code, specs, or harness files. Never makes design decisions.</td>
-                <td class="mono muted" style="font-size: 12px">Runner mode / settings<br/>verify-paths planner_reviewer</td>
+                <td>Read, Grep, Glob, Write, Edit + stack docs MCP. Writes <code>planning/**</code> only (<code>PLAN.md</code> / <code>plans/&lt;slug&gt;.md</code>, pending tasks, questions). Reads auto-copied phase brief.</td>
+                <td class="muted">No shell; no <code>harness mcp</code>. Never edits source code, specs, or harness files. Never makes design decisions.</td>
+                <td class="mono muted" style="font-size: 12px">automation-settings.json<br/>HARNESS_HEADLESS=1<br/>verify-paths planner_reviewer</td>
               </tr>
               <tr data-runner="code-test">
                 <td><strong><span class="dot" style="background: var(--chart-3); margin-right: 6px"></span>Executor</strong></td>
                 <td><strong>Fast / mid-tier coding</strong><br/><span class="mono muted" style="font-size: 12px">EXECUTOR_* → ESCALATION_*</span></td>
-                <td>Implements 1 task in fresh session. Edits listed source files, task <code>## Handover</code>, appends <code>QUESTIONS.md</code>. Runs <code>scripts/build.sh</code>.</td>
-                <td class="muted">No git commit/push/reset/log/show. Denied: <code>docs/spec/**</code>, <code>.harness/**</code>, <code>scripts/**</code>, <code>done/**</code>, <code>PLAN.md</code>, underlying build tools.</td>
-                <td class="mono muted" style="font-size: 12px">Runner permissions<br/>verify-paths executor</td>
+                <td>Implements 1 task in fresh session. Edits listed source files, task <code>## Handover</code>, appends run questions file. Runs <code>scripts/build.sh</code>.</td>
+                <td class="muted">No <code>harness mcp</code>. No <code>git commit/push/reset/log/show</code>. Denied: <code>docs/spec/**</code>, <code>.harness/**</code>, <code>scripts/**</code>, <code>done/**</code>, <code>PLAN.md</code>, raw build tools.</td>
+                <td class="mono muted" style="font-size: 12px">Runner permissions<br/>HARNESS_HEADLESS=1<br/>verify-paths executor</td>
               </tr>
               <tr data-runner="code-test">
                 <td><strong><span class="dot" style="background: var(--chart-3); margin-right: 6px"></span>Tester</strong></td>
                 <td><strong>Mid-tier / strong coding</strong><br/><span class="mono muted" style="font-size: 12px">TESTER_* (avoid flash/small for UI tests)</span></td>
-                <td>Separate session. Writes &amp; runs unit/UI tests from spec rules only. Edits ONLY <code>testPaths</code>, active task file, and <code>QUESTIONS.md</code>.</td>
-                <td class="muted">Default-deny edit (<code>*</code>). Never edits production code. Never reads function bodies (unit) or alters expected values for bugs.</td>
-                <td class="mono muted" style="font-size: 12px">Runner permissions<br/>verify-paths tester</td>
+                <td>Separate session. Writes unit &amp; UI/E2E tests strictly from spec rules (public signatures for unit; view structure/IDs for UI) and checks compilation only (<code>test.sh --build-only</code> / <code>ui-test.sh --build-only</code>). Edits ONLY <code>testPaths</code>, active task file, and questions file.</td>
+                <td class="muted">Default-deny edit (<code>*</code>). No <code>harness mcp</code>. Never runs tests (the script does), never edits production code, never reads unit function bodies, never alters expected values for bugs.</td>
+                <td class="mono muted" style="font-size: 12px">Runner permissions<br/>HARNESS_HEADLESS=1<br/>verify-paths tester</td>
               </tr>
               <tr data-runner="plan-audit">
                 <td><strong><span class="dot" style="background: var(--chart-2); margin-right: 6px"></span>Reviewer</strong></td>
-                <td><strong>Strong reasoning / audit</strong><br/><span class="mono muted" style="font-size: 12px">REVIEWER_RUNNER / REVIEWER_MODEL</span></td>
+                <td><strong>Strong reasoning / audit</strong><br/><span class="mono muted" style="font-size: 12px">REVIEWER_RUNNER / REVIEWER_MODEL (&gt;= Executor)</span></td>
                 <td>Read, Grep, Glob, Write, Edit, read-only <code>git diff/log/show</code> + stack preview/docs MCPs. Writes review report + <code>## Sign-off Brief</code>, fix tasks, questions.</td>
-                <td class="muted">Never edits production code or specs. Does not re-run <code>check.sh</code>/<code>ui-test.sh</code> (reads logs produced by script).</td>
-                <td class="mono muted" style="font-size: 12px">Runner mode / settings<br/>verify-paths planner_reviewer</td>
+                <td class="muted">No <code>harness mcp</code>. Never edits production code or specs. Reads scripted <code>check.sh</code>/<code>ui-test.sh</code> logs rather than re-running them.</td>
+                <td class="mono muted" style="font-size: 12px">automation-settings.json<br/>HARNESS_HEADLESS=1<br/>verify-paths planner_reviewer</td>
               </tr>
               <tr data-runner="plan-audit">
                 <td><strong><span class="dot" style="background: var(--chart-2); margin-right: 6px"></span>Spec Arbiter</strong></td>
                 <td><strong>Strong reasoning</strong><br/><span class="mono muted" style="font-size: 12px">ARBITER_RUNNER / ARBITER_MODEL</span></td>
-                <td>Strictly read-only. Evaluates 1 blocking question, checks existing specs/brief/DECISIONS, drafts options.</td>
-                <td class="muted">No Write, Edit, or shell. Never modifies any file. Never invents product decisions.</td>
-                <td class="mono muted" style="font-size: 12px">Read-only runner mode<br/>harness arbiter verify-tree</td>
+                <td>Strictly read-only. Evaluates 1 blocking question, checks existing specs/brief/DECISIONS, drafts options &amp; exact spec patches.</td>
+                <td class="muted">No Write, Edit, shell, or <code>harness mcp</code>. Never modifies any file. Never invents product decisions.</td>
+                <td class="mono muted" style="font-size: 12px">Read-only runner mode<br/>HARNESS_HEADLESS=1<br/>harness arbiter verify-tree</td>
               </tr>
               <tr data-runner="plan-audit">
                 <td><strong><span class="dot" style="background: var(--chart-2); margin-right: 6px"></span>Spec Applier</strong></td>
                 <td><strong>Strong reasoning</strong><br/><span class="mono muted" style="font-size: 12px">ARBITER_RUNNER / ARBITER_MODEL</span></td>
-                <td>Runs ONLY after human approves <code>[1..N]</code>, <code>[a]</code>, or <code>[d]</code>. Applies exact patch + cleans <code>QUESTIONS.md</code>.</td>
-                <td class="muted">Shell denied. Never touches code, tests, or unapproved files.</td>
-                <td class="mono muted" style="font-size: 12px">Spec-editor settings<br/>commit_approved_changes (snapshot diff)</td>
+                <td>Runs ONLY after human approves <code>[1..N]</code>, <code>[a]</code>, or <code>[d]</code>. Applies exact patch + cleans questions file.</td>
+                <td class="muted">Shell &amp; <code>harness mcp</code> denied. Never touches code, tests, or unapproved files.</td>
+                <td class="mono muted" style="font-size: 12px">spec-editor-settings.json<br/>HARNESS_HEADLESS=1<br/>commit_approved_changes</td>
               </tr>
               <tr data-runner="human">
                 <td><strong><span class="dot" style="background: var(--chart-1); margin-right: 6px"></span>Verifier</strong></td>
                 <td class="muted">Human developer</td>
-                <td>Approves plans &amp; options, smoke-tests build against <code>## Sign-off Brief</code>, signs off or submits feedback (<code>signoff</code>), merges to <code>main</code>.</td>
+                <td>Approves plans &amp; options, commits spec edits on <code>main</code>, smoke-tests build against <code>## Sign-off Brief</code>, signs off or submits feedback (<code>signoff</code>), merges via <code>run-plan.sh merge &lt;slug&gt;</code> (or <code>git merge</code> + <code>clean-run.sh</code> + <code>prune</code>).</td>
                 <td class="muted">—</td>
                 <td class="mono muted" style="font-size: 12px">Final authority</td>
               </tr>
@@ -1109,7 +1118,7 @@
           </p>
         </div>
 
-        <svg viewBox="0 0 1020 440" style="min-width: 820px" role="img" aria-label="Config and file generation architecture">
+        <svg viewBox="0 0 1020 492" style="min-width: 720px" role="img" aria-label="Config and file generation architecture">
           <defs>
             <marker id="arr4-m" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
               <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--muted)" />
@@ -1121,75 +1130,98 @@
 
           <text x="20" y="24" fill="var(--muted)" font-size="12" font-weight="700">1. SOURCES (VERSIONED)</text>
 
-          <rect x="20" y="38" width="276" height="122" rx="10" fill="var(--content)" stroke="var(--chart-4)" stroke-width="1.6" />
+          <rect x="20" y="38" width="282" height="132" rx="10" fill="var(--content)" stroke="var(--chart-4)" stroke-width="1.6" />
           <text x="34" y="60" fill="var(--chart-4)" font-size="12" font-weight="700">VENDORED .harness/</text>
-          <text x="34" y="80" class="mono" fill="var(--fg)" font-size="12">.harness/bin/harness, init.sh</text>
-          <text x="34" y="98" class="mono" fill="var(--fg)" font-size="12">.harness/core/{AGENTS,docs,scripts}</text>
-          <text x="34" y="116" class="mono" fill="var(--fg)" font-size="12">.harness/stacks/&lt;active&gt;/</text>
-          <text x="34" y="136" class="mono" fill="var(--muted)" font-size="12">.vendored.json (SHA-256 lock)</text>
+          <text x="34" y="80" class="mono" fill="var(--fg)" font-size="11.5">.harness/bin/harness (+ stack CLIs)</text>
+          <text x="34" y="99" class="mono" fill="var(--fg)" font-size="11.5">.harness/core/{AGENTS,docs,skills}</text>
+          <text x="34" y="118" class="mono" fill="var(--fg)" font-size="11.5">.harness/stacks/&lt;active&gt;/</text>
+          <text x="34" y="138" class="mono" fill="var(--muted)" font-size="11.5">.vendored.json (SHA-256 lock)</text>
+          <text x="34" y="156" fill="var(--muted)" font-size="11.5">Compiled Swift binaries via harness-exec</text>
 
-          <rect x="20" y="178" width="276" height="118" rx="10" fill="var(--content)" stroke="var(--chart-1)" stroke-width="1.6" />
-          <text x="34" y="200" fill="var(--chart-1)" font-size="12" font-weight="700">PROJECT-OWNED FILES</text>
-          <text x="34" y="220" class="mono" fill="var(--fg)" font-size="12">harness.json (single manifest)</text>
-          <text x="34" y="238" class="mono" fill="var(--fg)" font-size="12">scripts/build.sh &amp; test.sh</text>
-          <text x="34" y="256" class="mono" fill="var(--fg)" font-size="12">scripts/automation.env</text>
-          <text x="34" y="274" class="mono" fill="var(--fg)" font-size="12">docs/spec/ &amp; docs/*-rules.md</text>
+          <rect x="20" y="186" width="282" height="124" rx="10" fill="var(--content)" stroke="var(--chart-1)" stroke-width="1.6" />
+          <text x="34" y="208" fill="var(--chart-1)" font-size="12" font-weight="700">PROJECT-OWNED FILES</text>
+          <text x="34" y="228" class="mono" fill="var(--fg)" font-size="11.5">harness.json (single manifest)</text>
+          <text x="34" y="247" class="mono" fill="var(--fg)" font-size="11.5">scripts/build.sh, test.sh, ui-test.sh</text>
+          <text x="34" y="266" class="mono" fill="var(--fg)" font-size="11.5">scripts/automation.env</text>
+          <text x="34" y="285" class="mono" fill="var(--fg)" font-size="11.5">docs/spec/ &amp; docs/*-rules.md</text>
 
-          <rect x="20" y="314" width="276" height="106" rx="10" fill="var(--content)" stroke="var(--border)" stroke-width="1.6" stroke-dasharray="4 3" />
-          <text x="34" y="336" fill="var(--muted)" font-size="12" font-weight="700">UPSTREAM HARNESS REPO</text>
-          <text x="34" y="356" fill="var(--fg)" font-size="12">Updated via scripts/update-harness.sh</text>
-          <text x="34" y="375" class="mono" fill="var(--muted)" font-size="12">--status | --ref --pin</text>
-          <text x="34" y="393" class="mono" fill="var(--muted)" font-size="12">--local  | --export &lt;dir&gt;</text>
+          <rect x="20" y="326" width="282" height="124" rx="10" fill="var(--content)" stroke="var(--border)" stroke-width="1.6" stroke-dasharray="4 3" />
+          <text x="34" y="348" fill="var(--muted)" font-size="12" font-weight="700">UPSTREAM HARNESS REPO</text>
+          <text x="34" y="368" fill="var(--fg)" font-size="12">Updated via scripts/update-harness.sh</text>
+          <text x="34" y="388" class="mono" fill="var(--muted)" font-size="11.5">--status | --ref &lt;tag&gt; --pin</text>
+          <text x="34" y="407" class="mono" fill="var(--muted)" font-size="11.5">--local  | --export &lt;dir&gt;</text>
+          <text x="34" y="427" fill="var(--muted)" font-size="11.5">Swift CLI binaries cached from Releases</text>
 
-          <path d="M 18 366 L 8 366 L 8 98 L 18 98" fill="none" stroke="var(--muted)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr4-m)" />
+          <path d="M 18 388 L 8 388 L 8 104 L 18 104" fill="none" stroke="var(--muted)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr4-m)" />
 
-          <text x="352" y="24" fill="var(--muted)" font-size="12" font-weight="700">2. MERGE &amp; COMPILE</text>
+          <text x="348" y="24" fill="var(--muted)" font-size="12" font-weight="700">2. MERGE &amp; GUARD</text>
 
-          <path d="M 296 100 L 350 150" fill="none" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arr4-m)" />
-          <path d="M 296 236 L 350 186" fill="none" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arr4-m)" />
+          <path d="M 302 104 L 346 164" fill="none" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arr4-m)" />
+          <path d="M 302 248 L 346 202" fill="none" stroke="var(--muted)" stroke-width="1.6" marker-end="url(#arr4-m)" />
 
-          <rect x="352" y="114" width="222" height="114" rx="10" fill="var(--content)" stroke="var(--primary)" stroke-width="2" />
-          <rect x="352" y="114" width="222" height="114" rx="10" fill="var(--primary)" fill-opacity="0.10" />
-          <text x="366" y="138" fill="var(--primary)" font-size="12" font-weight="700">harness config + sync</text>
-          <text x="366" y="159" fill="var(--fg)" font-size="12">Merges stack.json defaults</text>
-          <text x="366" y="176" fill="var(--fg)" font-size="12">+ harness.json overrides.</text>
-          <text x="366" y="198" fill="var(--muted)" font-size="12">Verified on every check.sh</text>
-          <text x="366" y="214" class="mono" fill="var(--muted)" font-size="12">(harness sync --check = 0 drift)</text>
+          <rect x="348" y="124" width="224" height="122" rx="10" fill="var(--content)" stroke="var(--primary)" stroke-width="2" />
+          <rect x="348" y="124" width="224" height="122" rx="10" fill="var(--primary)" fill-opacity="0.10" />
+          <text x="362" y="148" fill="var(--primary)" font-size="12" font-weight="700">harness config + sync</text>
+          <text x="362" y="168" fill="var(--fg)" font-size="12">Compiled Swift CLI (0 deps).</text>
+          <text x="362" y="186" fill="var(--fg)" font-size="12">Merges stack.json defaults</text>
+          <text x="362" y="203" fill="var(--fg)" font-size="12">+ harness.json overrides.</text>
+          <text x="362" y="226" class="mono" fill="var(--muted)" font-size="11">harness sync --check = 0 drift</text>
 
-          <rect x="352" y="264" width="222" height="90" rx="10" fill="var(--content)" stroke="var(--chart-4)" stroke-width="1.6" />
-          <text x="366" y="286" fill="var(--chart-4)" font-size="12" font-weight="700">harness doctor &amp; check</text>
-          <text x="366" y="306" fill="var(--fg)" font-size="12">• Checks CLI, MCPs, skills</text>
-          <text x="366" y="324" fill="var(--fg)" font-size="12">• 4,000-token context budget</text>
-          <text x="366" y="342" fill="var(--fg)" font-size="12">• Integrity vs .vendored.json</text>
+          <rect x="348" y="276" width="224" height="106" rx="10" fill="var(--content)" stroke="var(--chart-4)" stroke-width="1.6" />
+          <text x="362" y="298" fill="var(--chart-4)" font-size="12" font-weight="700">harness doctor &amp; check</text>
+          <text x="362" y="318" fill="var(--fg)" font-size="12">• Configured CLI runners, MCPs</text>
+          <text x="362" y="336" fill="var(--fg)" font-size="12">• Bundled &amp; stack skills</text>
+          <text x="362" y="354" fill="var(--fg)" font-size="12">• 4,000-token context budget</text>
+          <text x="362" y="372" fill="var(--fg)" font-size="12">• Integrity vs .vendored.json</text>
 
-          <path d="M 574 144 L 626 90" fill="none" stroke="var(--primary)" stroke-width="1.6" marker-end="url(#arr4-p)" />
-          <path d="M 574 171 L 626 198" fill="none" stroke="var(--primary)" stroke-width="1.6" marker-end="url(#arr4-p)" />
-          <path d="M 574 198 L 626 302" fill="none" stroke="var(--primary)" stroke-width="1.6" marker-end="url(#arr4-p)" />
+          <path d="M 572 156 L 616 100" fill="none" stroke="var(--primary)" stroke-width="1.6" marker-end="url(#arr4-p)" />
+          <path d="M 572 185 L 616 225" fill="none" stroke="var(--primary)" stroke-width="1.6" marker-end="url(#arr4-p)" />
+          <path d="M 572 214 L 616 346" fill="none" stroke="var(--primary)" stroke-width="1.6" marker-end="url(#arr4-p)" />
 
-          <text x="628" y="24" fill="var(--muted)" font-size="12" font-weight="700">3. GENERATED CONFIGS &amp; RUNTIME STATE</text>
+          <text x="618" y="24" fill="var(--muted)" font-size="12" font-weight="700">3. GENERATED CONFIGS &amp; RUNTIME STATE</text>
 
-          <rect x="628" y="38" width="372" height="106" rx="10" fill="var(--content)" stroke="var(--chart-2)" stroke-width="1.6" />
-          <text x="642" y="60" fill="var(--chart-2)" font-size="12" font-weight="700">AGENT RULES &amp; SETTINGS (GENERATED)</text>
-          <text x="642" y="80" class="mono" fill="var(--fg)" font-size="12">AGENTS.md &amp; CLAUDE.md (@AGENTS.md)</text>
-          <text x="642" y="98" class="mono" fill="var(--fg)" font-size="12">.claude/{settings,automation,spec-editor}.json</text>
-          <text x="642" y="116" class="mono" fill="var(--fg)" font-size="12">.mcp.json + .claude/skills → ../.agents/skills</text>
-          <text x="642" y="134" fill="var(--muted)" font-size="12">Committed; checked for drift on every run</text>
+          <rect x="618" y="38" width="386" height="124" rx="10" fill="var(--content)" stroke="var(--chart-2)" stroke-width="1.6" />
+          <text x="632" y="60" fill="var(--chart-2)" font-size="12" font-weight="700">AGENT RULES, SKILLS &amp; MCP (GENERATED)</text>
+          <text x="632" y="80" class="mono" fill="var(--fg)" font-size="11.5">AGENTS.md &amp; CLAUDE.md (@AGENTS.md)</text>
+          <text x="632" y="98" class="mono" fill="var(--fg)" font-size="11.5">.mcp.json (incl. harness mcp STDIO server)</text>
+          <text x="632" y="116" class="mono" fill="var(--fg)" font-size="11">.claude/{settings,automation-,spec-editor-}.json</text>
+          <text x="632" y="134" class="mono" fill="var(--fg)" font-size="11">.agents/skills/harness-designer/SKILL.md</text>
+          <text x="632" y="151" fill="var(--muted)" font-size="11">Headless runners exclude harness mcp (HARNESS_HEADLESS=1)</text>
 
-          <rect x="628" y="156" width="372" height="92" rx="10" fill="var(--content)" stroke="var(--chart-3)" stroke-width="1.6" />
-          <text x="642" y="178" fill="var(--chart-3)" font-size="12" font-weight="700">RUNNER CONFIGS &amp; WRAPPERS (GENERATED)</text>
-          <text x="642" y="198" class="mono" fill="var(--fg)" font-size="12">opencode.json + .opencode/agents/{executor,tester}</text>
-          <text x="642" y="216" class="mono" fill="var(--fg)" font-size="12">scripts/{run-plan,check,follow-log,clean-run,update}</text>
-          <text x="642" y="234" fill="var(--muted)" font-size="12">Thin wrappers + pluggable CLI adapters in .harness/</text>
+          <rect x="618" y="176" width="386" height="98" rx="10" fill="var(--content)" stroke="var(--chart-3)" stroke-width="1.6" />
+          <text x="632" y="198" fill="var(--chart-3)" font-size="12" font-weight="700">RUNNER CONFIGS &amp; WRAPPERS (GENERATED)</text>
+          <text x="632" y="218" class="mono" fill="var(--fg)" font-size="11">opencode.json + .opencode/agents/{executor,tester}</text>
+          <text x="632" y="236" class="mono" fill="var(--fg)" font-size="11">scripts/{run-plan,check,follow-log,clean-run,update}</text>
+          <text x="632" y="256" fill="var(--muted)" font-size="11.5">Thin wrappers → .harness/bin/harness (compiled Swift CLI)</text>
 
-          <rect x="628" y="260" width="372" height="160" rx="10" fill="var(--content)" stroke="var(--warning)" stroke-width="1.6" />
-          <text x="642" y="282" fill="var(--warning)" font-size="12" font-weight="700">PLANNING WORKSPACE (COMMITTED vs GITIGNORED)</text>
-          <text x="642" y="303" fill="var(--fg)" font-size="12" font-weight="600">Committed on auto/* branch:</text>
-          <text x="642" y="321" class="mono" fill="var(--muted)" font-size="12">planning/{PLAN.md, QUESTIONS.md, FEEDBACK.md}</text>
-          <text x="642" y="338" class="mono" fill="var(--muted)" font-size="12">planning/{tasks/pending, tasks/done, reviews}/</text>
-          <text x="642" y="362" fill="var(--fg)" font-size="12" font-weight="600">Gitignored (planning/run/ — wiped by clean-run.sh):</text>
-          <text x="642" y="380" class="mono" fill="var(--muted)" font-size="12">run.log (archived), logs/*, arbiter/*, status.tsv</text>
-          <text x="642" y="397" class="mono" fill="var(--muted)" font-size="12">base-*, review-round, qa-round, design-brief.md</text>
+          <rect x="618" y="288" width="386" height="188" rx="10" fill="var(--content)" stroke="var(--warning)" stroke-width="1.6" />
+          <text x="632" y="310" fill="var(--warning)" font-size="12" font-weight="700">PLANNING WORKSPACE &amp; PARALLEL SLOTS</text>
+          <text x="632" y="331" fill="var(--fg)" font-size="12" font-weight="600">On auto/&lt;slug&gt; (auto-cleaned on merge &lt;slug&gt;):</text>
+          <text x="632" y="349" class="mono" fill="var(--muted)" font-size="11">planning/{plans,questions,feedback,reviews,qa}/</text>
+          <text x="632" y="366" class="mono" fill="var(--muted)" font-size="11">planning/tasks/{pending,done}/ (history kept in Git)</text>
+          <text x="632" y="390" fill="var(--fg)" font-size="12" font-weight="600">Gitignored on main (planning/run/):</text>
+          <text x="632" y="408" class="mono" fill="var(--muted)" font-size="11">briefs/&lt;slug&gt;.md • active/&lt;slug&gt;/ mirror</text>
+          <text x="632" y="425" class="mono" fill="var(--muted)" font-size="11">archive/ (auto-keeps last 10) • logs/ • arbiter/</text>
+          <text x="632" y="445" fill="var(--muted)" font-size="11.5">Merge conflict rolls back cleanup commit; prune sweeps main.</text>
         </svg>
+
+        <div style="margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--card-border)">
+          <h3>Parallel Worktree Slots, Designer MCP &amp; Cleanup Lifecycle</h3>
+          <div class="verify-grid">
+            <div class="verify-card">
+              <div class="verify-title mono">harness mcp (Designer on main)</div>
+              <p class="muted">STDIO server wired into <code>.mcp.json</code> &amp; <code>opencode.json</code> with <code>harness_status</code>, <code>harness_read_run</code>, <code>harness_write_brief</code>, <code>harness_plan</code>, <code>harness_execute</code> (<code>confirmed_by_human</code>), <code>harness_resolve_question</code>, and <code>harness_sync_specs</code>. Hard-disabled via <code>HARNESS_HEADLESS=1</code> and excluded from <code>automation-settings.json</code> / <code>spec-editor-settings.json</code>.</p>
+            </div>
+            <div class="verify-card">
+              <div class="verify-title mono">--run &lt;slug&gt; Worktree Slots</div>
+              <p class="muted">Allocates reusable <code>../&lt;repo&gt;-wt/slot-1..N</code> (branch <code>auto/&lt;slug&gt;</code>), blocks on uncommitted <code>docs/spec/</code> or <code>docs/design/</code> edits on <code>main</code> (never auto-commits on <code>main</code>), auto-copies <code>planning/run/briefs/&lt;slug&gt;.md</code>, and mirrors read-only artifacts into <code>planning/run/active/&lt;slug&gt;/</code>.</p>
+            </div>
+            <div class="verify-card">
+              <div class="verify-title warn mono">Auto Cleanup &amp; Archive Retention</div>
+              <p class="muted"><code>run-plan.sh merge &lt;slug&gt;</code> deletes ephemeral <code>&lt;slug&gt;</code> planning artifacts in a final commit on <code>auto/&lt;slug&gt;</code> before merging (rolling back that commit if a merge conflict occurs), retains the 10 most recent archives in <code>planning/run/archive/</code>, and <code>run-plan.sh prune [--dry-run]</code> sweeps historical merged planning files on <code>main</code> without touching active runs.</p>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -1198,158 +1230,158 @@
   <script>
     const NODES = {
       setup: {
-        badge: 'STAGE 0 • HARNESS SCRIPT',
+        badge: 'STAGE 0 • HARNESS CLI',
         title: 'Setup, Vendoring & Config Sync',
-        summary: 'Bootstraps any new or existing repo without Git submodules. Vendors active stacks into .harness/ with SHA-256 checksums and generates all agent configs from harness.json + stack.json.',
+        summary: 'Bootstraps any new or existing repo without Git submodules. Vendors active stacks into .harness/ with SHA-256 checksums, downloads/caches compiled Swift CLI binaries via harness-exec, and generates all agent configs and bundled skills from harness.json + stack.json.',
         command: 'init.sh --stack <name|none>  •  scripts/update-harness.sh  •  .harness/bin/harness doctor',
-        runner: 'Shell / Python stdlib (no pip dependencies)',
-        inputs: ['harness.json (project manifest)', '.harness/stacks/<name>/stack.json', 'core/AGENTS.md & templates'],
-        outputs: ['.harness/.vendored.json', 'AGENTS.md, CLAUDE.md, .mcp.json', '.claude/*.json, opencode.json, .opencode/agents/*.md', 'Thin wrappers in scripts/*.sh'],
-        notes: 'scripts/check.sh runs harness sync --check on every task so generated configs can never drift silently.',
-        files: ['bin/harness', 'cli/Sources/HarnessCore/InitManager.swift', 'cli/Sources/HarnessCore/SyncEngine.swift', 'cli/Sources/HarnessCore/UpdateManager.swift', 'cli/Sources/HarnessCore/Doctor.swift']
+        runner: 'Compiled Swift CLI (.harness/bin/harness & stack binaries; zero runtime dependencies)',
+        inputs: ['harness.json (project manifest)', '.harness/stacks/<name>/stack.json', 'core/AGENTS.md, core/skills/harness-designer/, & templates'],
+        outputs: ['.harness/.vendored.json', 'AGENTS.md, CLAUDE.md, .mcp.json (incl. harness mcp)', '.claude/{settings,automation-settings,spec-editor-settings}.json', 'opencode.json, .opencode/agents/{executor,tester}.md', '.agents/skills/harness-designer/SKILL.md + scripts/*.sh wrappers'],
+        notes: 'scripts/check.sh runs harness sync --check on every task so generated configs can never drift silently. automation-settings.json and spec-editor-settings.json explicitly exclude the harness MCP server.',
+        files: ['bin/harness', 'bin/harness-exec', 'cli/Sources/HarnessCore/InitManager.swift', 'cli/Sources/HarnessCore/SyncEngine.swift', 'cli/Sources/HarnessCore/UpdateManager.swift', 'cli/Sources/HarnessCore/Doctor.swift']
       },
       design: {
-        badge: 'STAGE 1 • HUMAN + DESIGN CHAT',
-        title: 'Product Design & Spec Authoring',
-        summary: 'Humans own product decisions. Write or update feature specs with immutable numbered rule IDs, worked examples, and optional UI design boards on main before launching automation.',
-        command: 'Commit spec updates on main',
-        runner: 'Human + strong model in chat (never writes production code)',
-        inputs: ['Product requirements & user goals', '.harness/core/docs/DOC-FORMAT.md'],
-        outputs: ['docs/spec/*.md (numbered rules & examples)', 'docs/design/* (optional UI boards)', 'planning/run/design-brief.md (optional 10–20 line phase "why", gitignored)'],
-        notes: 'Specs are immutable truth during automated runs. design-brief.md gives Planner and Spec Arbiter the rationale without bloating DECISIONS.md.',
-        files: ['core/docs/DOC-FORMAT.md', 'README.md']
+        badge: 'STAGE 1 • MAIN-AUTHORITATIVE DESIGNER',
+        title: 'Product Design, Phase Briefs & Designer MCP',
+        summary: 'The Designer stays permanently on main (never opens worktree folders) using the bundled harness-designer skill and built-in harness mcp STDIO server. Owns docs/spec/, docs/design/, DECISIONS.md, and per-run briefs in planning/run/briefs/<slug>.md.',
+        command: 'Commit specs on main  •  harness mcp (harness_write_brief, harness_plan, harness_read_run, harness_execute, harness_resolve_question, harness_sync_specs, harness_status)',
+        runner: 'Human + strong chat model on main (never writes production code, never auto-commits on main)',
+        inputs: ['Product requirements & .harness/core/docs/DOC-FORMAT.md', 'Bundled .agents/skills/harness-designer/SKILL.md', 'Active run state via harness_status / harness_read_run (or read-only mirror planning/run/active/<slug>/)'],
+        outputs: ['docs/spec/*.md (immutable numbered rule IDs & worked examples)', 'docs/design/* (optional UI boards) & docs/spec/DECISIONS.md', 'planning/run/briefs/<slug>.md (10–20 line phase brief, gitignored)'],
+        notes: 'The harness mcp server is hard-disabled for all headless automated agents via HARNESS_HEADLESS=1 and excluded from automation-settings.json / spec-editor-settings.json. Without MCP, the Designer falls back to reading planning/run/active/<slug>/ on main.',
+        files: ['core/skills/harness-designer/SKILL.md', 'cli/Sources/HarnessCore/MCPServer.swift', 'cli/Sources/HarnessCore/DesignerBridge.swift', 'core/docs/DOC-FORMAT.md']
       },
       plan: {
         badge: 'STAGE 2 • PLANNER AGENT',
-        title: 'Task Decomposition & Dependency Planning',
-        summary: 'Creates branch auto/YYYYMMDD-HHMM (from clean main), records base commit, and runs the configured Planner (no shell) to break specs into focused 2–4 file tasks plus paired unit and UI/E2E Tester tasks.',
-        command: 'scripts/run-plan.sh plan "<phase>: <specs, rule IDs, out of scope>"',
-        runner: 'PLANNER_RUNNER / PLANNER_MODEL (claude | opencode | agy | gemini | codex | custom) — recommended: strong reasoning model',
-        inputs: ['docs/spec/*.md', 'planning/run/design-brief.md (if present)', 'AGENTS.md + stack/project rules', 'TASK-FORMAT.md'],
-        outputs: ['planning/PLAN.md', 'planning/tasks/pending/00N-*.md (rules quoted verbatim)', 'planning/qa/<task>-<topic>.md (ONLY for Verification: spike tasks)', 'planning/QUESTIONS.md (if spec gaps exist)'],
-        notes: 'Script enforces verify_changed_paths planner_reviewer, commits the plan, triggers Spec Arbiter if questions were added (auto-retrying Planner once if resolved), and ALWAYS stops for human approval.',
-        files: ['core/scripts/run-plan.sh (plan)', 'core/docs/AUTOMATION.md', 'core/docs/TASK-FORMAT.md']
+        title: 'Worktree Slot Allocation & Task Planning',
+        summary: 'Parallel runs (--run <slug>) allocate a reusable worktree slot (../<repo>-wt/slot-1..N, branch auto/<slug>), guard against uncommitted docs/spec/ or docs/design/ edits on main (never auto-committing on main), auto-copy planning/run/briefs/<slug>.md, and run Planner (no shell) to break specs into focused tasks.',
+        command: 'scripts/run-plan.sh --run <slug> plan "<phase>"  •  or harness_plan MCP tool',
+        runner: 'PLANNER_RUNNER / PLANNER_MODEL (claude | opencode | agy | gemini | codex | custom; HARNESS_HEADLESS=1) — recommended: strong reasoning',
+        inputs: ['Committed docs/spec/*.md & docs/design/ on main', 'Auto-copied planning/run/briefs/<slug>.md (or design-brief.md)', 'AGENTS.md + stack/project rules + TASK-FORMAT.md'],
+        outputs: ['planning/plans/<slug>.md (or planning/PLAN.md in single-run mode)', 'planning/tasks/pending/<slug>-01-*.md (rules quoted verbatim)', 'planning/qa/<task>-<topic>.md (ONLY for Verification: spike tasks)', 'Read-only mirror updated in planning/run/active/<slug>/ on main'],
+        notes: 'Enforces harness config verify-paths planner_reviewer, commits the plan on auto/<slug>, triages any blocking questions via Spec Arbiter, and ALWAYS stops for mandatory human plan approval.',
+        files: ['cli/Sources/HarnessCore/RunPlanOrchestrator.swift', 'cli/Sources/HarnessCore/RunsManager.swift', 'cli/Sources/HarnessCore/DesignerBridge.swift', 'core/docs/TASK-FORMAT.md']
       },
       'plan-gate': {
         badge: 'GATE • HUMAN CHECKPOINT #1 (MANDATORY)',
         title: 'Mandatory Plan Approval Gate',
-        summary: 'Always stops after planning (and after sign-off feedback fix planning) so you review planning/PLAN.md, task granularity, dependencies, and Feedback Coverage before spending execution tokens.',
-        command: 'Review planning/PLAN.md & planning/tasks/pending/ → scripts/run-plan.sh execute',
-        runner: 'Human developer (always required)',
-        inputs: ['planning/PLAN.md', 'planning/tasks/pending/*.md'],
-        outputs: ['Human approval to begin automated execution (or manual edits to plan/tasks)'],
-        notes: 'Also blocks early if spike tasks lack a spike verification file, or deferred-test tasks do not point to a pending Tester task.',
-        files: ['core/scripts/run-plan.sh']
+        summary: 'Always stops after planning (and after sign-off feedback fix planning) so you audit the plan, task granularity, dependencies, and Feedback Coverage directly from main (via harness_read_run or planning/run/active/<slug>/) before spending execution tokens.',
+        command: 'Audit via harness_read_run / active/<slug>/ → scripts/run-plan.sh [--run <slug>] execute (or harness_execute with confirmed_by_human: true)',
+        runner: 'Human developer (always required before execution)',
+        inputs: ['planning/plans/<slug>.md & pending tasks (mirrored to planning/run/active/<slug>/ on main)'],
+        outputs: ['Explicit human confirmation to begin automated execution (or spec/plan refinements first)'],
+        notes: 'harness_execute refuses to run unless confirmed_by_human is true. Also blocks early if spike tasks lack a spike verification file or deferred-test tasks do not point to a pending Tester task.',
+        files: ['cli/Sources/HarnessCore/RunPlanOrchestrator.swift', 'cli/Sources/HarnessCore/MCPServer.swift', 'cli/Sources/HarnessCore/DesignerBridge.swift']
       },
       execute: {
         badge: 'STAGE 3 • CODING / TEST AGENT',
         title: 'Task Execution Loop (Fresh Session per Task)',
-        summary: 'Picks the first pending task whose Depends on: IDs are all in planning/tasks/done/. Runs Executor or Tester in a fresh runner session with strict context hygiene (no git history, no PLAN.md, no done/ tasks).',
-        command: 'scripts/run-plan.sh execute',
+        summary: 'Runs in the isolated worktree slot (or single-run branch), picking the first pending task whose Depends on: IDs are all in planning/tasks/done/. Runs Executor or Tester in a fresh headless session (HARNESS_HEADLESS=1) with strict context hygiene.',
+        command: 'scripts/run-plan.sh [--run <slug>] [--non-interactive] execute  •  or harness_execute',
         runner: 'EXECUTOR_RUNNER/MODEL (fast/mid-tier) or TESTER_RUNNER/MODEL (mid-tier/strong — avoid flash/small for UI tests); escalates to ESCALATION_RUNNER/MODEL after MAX_ATTEMPTS',
-        inputs: ['AGENTS.md + stack/project rules (≤ 4k token budget)', 'Active task file (with quoted spec rules)', 'Optional Skills: listed in task'],
-        outputs: ['Production code (Executor) or test files only (Tester)', '## Handover appended to task file', 'Optional QUESTIONS.md entry (blocking or wording)'],
-        notes: 'Tester runs in a separate session from Executor: unit testers read public declarations only (never bodies); UI testers read view structure/identifiers only. Testers only compile their tests: the script runs them. Never alter expected values to match buggy code.',
-        files: ['core/scripts/run-plan.sh (execute, run_task, run_agent)', 'core/templates/automation.env', 'core/AGENTS.md']
+        inputs: ['AGENTS.md + stack/project rules (≤ 4k token budget)', 'Active task file (with quoted spec rules) & optional Skills:', 'Slot env vars (HARNESS_SLOT, HARNESS_SLOTS, HARNESS_RUN_ID) + slotEnvScript'],
+        outputs: ['Production code (Executor) or test files only (Tester)', '## Handover appended to task file', 'Optional questions/<slug>.md (or QUESTIONS.md) entry'],
+        notes: 'Tester runs in a separate session from Executor: unit testers read public declarations only (never bodies); UI testers read view structure/IDs only. Testers only check compilation (--build-only): the harness runs the tests. Never alter expected values to match buggy code.',
+        files: ['cli/Sources/HarnessCore/RunPlan/RunPlanTasks.swift', 'cli/Sources/HarnessCore/RunPlan/AutomationEnv.swift', 'core/templates/automation.env', 'core/AGENTS.md']
       },
       'check-commit': {
         badge: 'STAGE 3b • SCRIPTED GATES',
         title: 'Automated Verification & Auto-Commit',
-        summary: 'After every agent attempt, run-plan.sh (never the agent) checks questions, file path boundaries, handover presence, sync drift, context budget, build/linters, unit tests, and scoped UI tests — then commits and moves the task to done/.',
-        command: 'verify_changed_paths → check.sh [--build-only] → ui-test.sh [--only Suite[,S2]] → git commit',
-        runner: 'Compiled Swift CLI (harness check / verify-paths)',
-        inputs: ['Working tree diff', 'Active task Verification: header'],
-        outputs: ['Commit on auto/* moving task to planning/tasks/done/', 'planning/run/status.tsv updated', 'Failure feedback log passed into next retry attempt'],
+        summary: 'After every agent attempt, the compiled Swift CLI (never the agent) checks questions, file path boundaries, handover presence, sync drift, context budget, build/linters, unit tests, and scoped UI tests — then commits, moves the task to done/, and refreshes the active/<slug>/ mirror on main.',
+        command: 'harness config verify-paths → check.sh [--build-only] → ui-test.sh [--only Suite[,S2]] → git commit',
+        runner: 'Compiled Swift CLI (harness check / verify-paths / runs)',
+        inputs: ['Working tree diff in worktree slot', 'Active task Verification: header'],
+        outputs: ['Commit on auto/<slug> moving task to planning/tasks/done/', 'planning/run/status.tsv & planning/run/active/<slug>/ updated', 'Failure feedback log passed into next retry attempt'],
         notes: 'If MAX_ATTEMPTS + escalation fail (or the runner crashes), notifies human: [Enter] retry, [s] park & skip, [q] park & stop. When 0 pending tasks remain, automatically triggers Review.',
-        files: ['cli/Sources/HarnessCore/CoreCommands.swift', 'cli/Sources/HarnessCore/RunPlan/RunPlanTasks.swift', 'cli/Sources/HarnessCore/HarnessConfig.swift']
+        files: ['cli/Sources/HarnessCore/CoreCommands.swift', 'cli/Sources/HarnessCore/RunPlan/RunPlanTasks.swift', 'cli/Sources/HarnessCore/HarnessConfig.swift', 'cli/Sources/HarnessCore/DesignerBridge.swift']
       },
       spike: {
         badge: 'GATE • HUMAN CHECKPOINT #4',
         title: 'Spike Validation Gate',
         summary: 'When a task has Verification: spike (<qa-file>), execute commits the spike and immediately stops before running dependent tasks so you can validate platform/integration assumptions in the real environment.',
-        command: 'Validate spike verification file → scripts/run-plan.sh execute',
+        command: 'Validate spike verification file → scripts/run-plan.sh [--run <slug>] execute',
         runner: 'Human verifier',
         inputs: ['Committed spike code', 'Spike verification file (planning/qa/<task>-<topic>.md)'],
         outputs: ['Decision to continue execute, or update specs/plan before continuing'],
         notes: 'Prevents building an entire feature on unvalidated platform assumptions.',
-        files: ['core/scripts/run-plan.sh (execute)', 'core/docs/TASK-FORMAT.md']
+        files: ['cli/Sources/HarnessCore/RunPlan/RunPlanTasks.swift', 'core/docs/TASK-FORMAT.md']
       },
       review: {
         badge: 'STAGE 4 • REVIEWER AGENT',
         title: 'Final Code, UI Test & Spec Review Gate',
-        summary: 'Runs automatically when pending tasks hit 0 (or manually via review [--redo|--full]). Script runs preflight, check.sh, and scripts/ui-test.sh (--changed <base> on normal rounds when supported, skipping non-UI changes; full suite on --full), then Reviewer audits the diff against every spec rule, renders stack previews, disposes handover Risks, and writes a concise ## Sign-off Brief.',
-        command: 'scripts/run-plan.sh review [--redo|--full]',
-        runner: 'REVIEWER_RUNNER / REVIEWER_MODEL (recommended: strong reasoning/audit model >= Executor)',
+        summary: 'Runs automatically when pending tasks hit 0 (or manually via review [--redo|--full]). Serializes exclusive review stages across parallel slots via reviewLockWhenVerification, runs check.sh & ui-test.sh (--changed <base> or --full), audits every spec rule, renders stack previews, disposes handover Risks, and writes a concise ## Sign-off Brief.',
+        command: 'scripts/run-plan.sh [--run <slug>] review [--redo|--full]',
+        runner: 'REVIEWER_RUNNER / REVIEWER_MODEL (recommended: strong reasoning/audit model >= Executor; HARNESS_HEADLESS=1)',
         inputs: ['Base commit..HEAD diff', 'Scripted check.sh & ui-test.sh logs (scoped or full)', 'All done/ task handovers'],
-        outputs: ['planning/reviews/YYYY-MM-DD-auto-review-<tag>.md (+ ## Sign-off Brief)', 'VERDICT: pass → Ready for human sign-off', 'VERDICT: fix → writes fix tasks & loops to execute (up to MAX_REVIEW_ROUNDS)', 'VERDICT: needs-developer → triggers Spec Arbiter / notifies human'],
-        notes: 'Round 1 reviews the entire branch; fix rounds and post-feedback reviews scope both the diff and --changed UI tests to commits since the previous review. Run review --full for the full UI regression gate.',
-        files: ['core/scripts/run-plan.sh (review)', 'core/docs/AUTOMATION.md', 'stacks/<name>/automation.md']
+        outputs: ['planning/reviews/<date>-<slug>-review-<tag>.md (+ ## Sign-off Brief, mirrored to active/<slug>/review.md)', 'VERDICT: pass → Ready for human sign-off', 'VERDICT: fix → writes fix tasks & loops to execute (up to MAX_REVIEW_ROUNDS)', 'VERDICT: needs-developer → triggers Spec Arbiter / notifies human'],
+        notes: 'Round 1 reviews the entire branch; fix rounds and post-feedback reviews scope both diff and --changed UI tests to commits since the previous review. Exclusive review locks & preflights are skipped when no matching Verification: tasks exist.',
+        files: ['cli/Sources/HarnessCore/RunPlanOrchestrator.swift', 'cli/Sources/HarnessCore/RunsManager.swift', 'core/docs/AUTOMATION.md', 'stacks/<name>/automation.md']
       },
       qa: {
         badge: 'STAGE 5 • HUMAN CHECKPOINT #5',
         title: 'Human Sign-off & Feedback Gate',
-        summary: 'Displays the Reviewer Sign-off Brief (what changed, automated unit + UI/E2E test results, and 0–4 manual spot-checks). After smoke-testing the build, choose [a] Approve & finish or [f] Request changes.',
-        command: 'scripts/run-plan.sh signoff  (alias: approve)',
+        summary: 'Displays the Reviewer Sign-off Brief (also readable on main via harness_read_run(slug, section: "review")) listing what changed, automated unit + UI/E2E results, and 0–4 manual spot-checks. After smoke-testing, choose [a] Approve & finish or [f] Request changes.',
+        command: 'scripts/run-plan.sh [--run <slug>] signoff  (alias: approve)',
         runner: 'Human verifier (interactive terminal prompt)',
-        inputs: ['Reviewer ## Sign-off Brief', 'Smoke-test of built app/service', 'Optional planning/FEEDBACK.md notes'],
-        outputs: ['[a] Optional wording sweep → Ready to merge!', '[f] Records planning/FEEDBACK.md & launches Feedback Planner', '[q] Defer sign-off to keep testing'],
-        notes: 'Replaces heavy per-use-case QA spreadsheets once unit + UI/E2E tests run in Review. Legacy `run-plan.sh qa` stays available if a plan explicitly sets `QA:` in PLAN.md.',
-        files: ['core/scripts/run-plan.sh (signoff)', 'core/docs/AUTOMATION.md']
+        inputs: ['Reviewer ## Sign-off Brief', 'Smoke-test of built app/service', 'Optional planning/feedback/<slug>.md (or FEEDBACK.md) notes'],
+        outputs: ['[a] Optional wording sweep → Ready to merge!', '[f] Records feedback & launches Feedback Planner', '[q] Defer sign-off to keep testing'],
+        notes: 'Replaces heavy per-use-case QA spreadsheets once unit + UI/E2E tests run in Review. Legacy `run-plan.sh qa` stays available if a plan explicitly sets `QA:` in the plan file.',
+        files: ['cli/Sources/HarnessCore/RunPlanOrchestrator.swift', 'core/docs/AUTOMATION.md']
       },
       'qa-triage': {
         badge: 'STAGE 5b • PLANNER AGENT (FEEDBACK)',
         title: 'Feedback Triage, Fixes & Regression Tests',
-        summary: 'Planner turns each developer feedback bullet into focused fix tasks, pairs every automatable functional bug with a Role: Tester regression test task, logs spec ambiguities as blocking questions, and writes a clear Feedback Coverage summary in PLAN.md.',
-        command: 'scripts/run-plan.sh signoff [f]  •  scripts/run-plan.sh signoff --resume',
+        summary: 'Planner turns each developer feedback bullet into focused fix tasks, pairs every automatable functional bug with a Role: Tester regression test task, logs spec ambiguities as blocking questions, and writes a clear Feedback Coverage summary in the plan file.',
+        command: 'scripts/run-plan.sh [--run <slug>] signoff [f]  •  signoff --resume',
         runner: 'PLANNER_RUNNER / PLANNER_MODEL + Spec Arbiter if questions raised',
-        inputs: ['planning/FEEDBACK.md (round N)', 'Current specs & codebase'],
-        outputs: ['Fix tasks + paired regression Tester tasks in planning/tasks/pending/', '### Fix tasks after sign-off round N + Feedback Coverage in PLAN.md', 'Stops at Plan Approval Gate before execute'],
+        inputs: ['planning/feedback/<slug>.md (or planning/FEEDBACK.md) round N', 'Current specs & codebase'],
+        outputs: ['Fix tasks + paired regression Tester tasks in planning/tasks/pending/', '### Fix tasks after sign-off round N + Feedback Coverage in plan file', 'Stops at Plan Approval Gate before execute'],
         notes: 'Resets review-round to 0 so the next review runs as a focused Fix round. Developers immediately see in Feedback Coverage which items got automated regression tests vs visual/device-only fixes.',
-        files: ['core/scripts/run-plan.sh (signoff, signoff_resume)', 'core/docs/AUTOMATION.md']
+        files: ['cli/Sources/HarnessCore/RunPlanOrchestrator.swift', 'core/docs/AUTOMATION.md']
       },
       arbiter: {
         badge: 'SUBSYSTEM • SPEC ARBITER (READ-ONLY)',
         title: 'Spec Arbiter (False-Blocker Filter)',
-        summary: 'Triggers automatically whenever a new blocking question appears in QUESTIONS.md. Strictly read-only (verified with SHA-256 tree snapshot). Checks if existing specs, design boards, design-brief.md, or DECISIONS.md already answer it verbatim.',
-        command: 'Auto-invoked by triage_questions() or scripts/run-plan.sh answer',
-        runner: 'ARBITER_RUNNER / ARBITER_MODEL (read-only mode; supports stream-json and plain-text output)',
-        inputs: ['Single blocking question from QUESTIONS.md', 'Active task, design-brief.md, relevant specs & DECISIONS.md section'],
-        outputs: ['planning/run/arbiter/<tag>.md', 'VERDICT: resolved → removes false blocker silently & retries agent', 'VERDICT: needs-human → context summary + Option 1..N with exact spec patches'],
+        summary: 'Triggers automatically whenever a new blocking question appears in planning/questions/<slug>.md (or QUESTIONS.md). Strictly read-only (verified with SHA-256 tree snapshot). Checks if existing specs, design boards, design-brief.md, or DECISIONS.md already answer it verbatim.',
+        command: 'Auto-invoked by triage_questions() or scripts/run-plan.sh answer [--all]',
+        runner: 'ARBITER_RUNNER / ARBITER_MODEL (read-only mode; HARNESS_HEADLESS=1)',
+        inputs: ['Single blocking question from run questions file', 'Active task, design-brief.md, relevant specs & DECISIONS.md section'],
+        outputs: ['planning/run/arbiter/<tag>.md (mirrored to active/<slug>/arbiter/ on main)', 'VERDICT: resolved → removes false blocker silently & retries agent', 'VERDICT: needs-human → context summary + Option 1..N with exact spec patches'],
         notes: 'Strict librarian boundary: never invents or extrapolates product behavior. Fail-safe parser downgrades resolved to needs-human if Citation/Answer is missing.',
         files: ['cli/Sources/HarnessCore/Arbiter.swift', 'cli/Sources/HarnessCore/RunPlan/RunPlanTasks.swift', 'core/docs/AUTOMATION.md']
       },
       applier: {
-        badge: 'SUBSYSTEM • HUMAN + SPEC APPLIER',
-        title: 'Interactive Resolution & Spec Applier',
-        summary: 'When the Arbiter returns needs-human, the terminal presents structured choices. Choosing [1..N] runs the Spec Applier (shell disabled) to apply only your approved patch, commit only files changed since snapshot-tree, and immediately resume the paused task.',
-        command: '[1..N] apply  •  [c] Design Chat brief  •  [d] inline session  •  [s] park  •  [q] stop',
-        runner: 'Human + ARBITER_RUNNER / ARBITER_MODEL (no shell)',
-        inputs: ['Arbiter report & your selected option / discussion'],
-        outputs: ['Targeted commit on docs/spec/ (+ DECISIONS.md for permanent rulings)', 'Answered entry removed from planning/QUESTIONS.md', 'Task resumes keeping existing WIP edits'],
-        notes: 'In non-interactive (unattended) runs without a TTY, blocked tasks are automatically parked so independent tasks can still complete.',
-        files: ['cli/Sources/HarnessCore/RunPlan/RunPlanTasks.swift', 'cli/Sources/HarnessCore/Arbiter.swift']
+        badge: 'SUBSYSTEM • HUMAN + SPEC APPLIER / DESIGN CHAT',
+        title: 'Interactive Resolution, Spec Applier & Main Sync',
+        summary: 'When the Arbiter returns needs-human, choose [1..N] to run the Spec Applier (shell & MCP disabled via spec-editor-settings.json), or [c] to update & commit docs/spec/ on main with your Designer chat and auto-sync into auto/<slug> while clearing planning/questions/<slug>.md.',
+        command: '[1..N] Spec Applier  •  [c] Design Chat on main + sync  •  [d] inline  •  [s] park  •  [q] stop',
+        runner: 'Human + Designer on main (MCP/Enter) or ARBITER_RUNNER (spec-editor-settings.json, no shell/MCP)',
+        inputs: ['Arbiter report (also readable on main via harness_read_run)', 'Your selected option, main spec commit, or inline discussion'],
+        outputs: ['[c] Committed docs/spec/ on main → synced into auto/<slug> & question cleared (via Enter, harness_resolve_question MCP, or sync-specs)', '[1..N] Targeted spec commit on worktree branch via snapshot-tree diff', 'Task resumes keeping existing WIP edits'],
+        notes: 'In non-interactive (unattended) runs without a TTY or with --non-interactive, blocked tasks auto-park so independent tasks still complete.',
+        files: ['cli/Sources/HarnessCore/RunPlan/RunPlanTasks.swift', 'cli/Sources/HarnessCore/DesignerBridge.swift', 'cli/Sources/HarnessCore/MCPServer.swift', 'cli/Sources/HarnessCore/Arbiter.swift']
       },
       answer: {
-        badge: 'COMMAND • BATCH SWEEP',
-        title: 'Batch Question & Wording Sweep',
-        summary: 'Standalone command to resolve all parked blocking questions (through the same Spec Arbiter flow) and apply all accumulated non-blocking "Severity: wording" spec notes in one sweep before merging.',
-        command: 'scripts/run-plan.sh answer',
-        runner: 'Shell + Spec Arbiter + Spec Applier + Human',
-        inputs: ['Open blocking & wording entries in planning/QUESTIONS.md'],
-        outputs: ['Committed spec updates & cleaned QUESTIONS.md', 'Prints remaining counts and next step (execute)'],
-        notes: 'Wording-only notes never interrupt automated runs; `signoff [a]` also offers to apply them right before merge.',
-        files: ['cli/Sources/HarnessCore/RunPlanOrchestrator.swift', 'cli/Sources/HarnessCore/Arbiter.swift']
+        badge: 'COMMAND • BATCH SWEEP & SPEC SYNC',
+        title: 'Batch Question Sweep & Spec Sync',
+        summary: 'Resolves all parked blocking questions and accumulated Severity: wording notes across one or all active runs (answer [--run <slug> | --all]), and syncs committed docs/spec/ or docs/design/ updates from main into active parallel worktrees (sync-specs [<slug> | --all]).',
+        command: 'scripts/run-plan.sh answer [--run <slug>|--all]  •  scripts/run-plan.sh sync-specs [<slug>|--all]  •  harness_sync_specs',
+        runner: 'Compiled Swift CLI + Spec Arbiter + Spec Applier + Human',
+        inputs: ['Open blocking & wording entries across active runs', 'Committed docs/spec/ & docs/design/ updates on main (never auto-commits on main)'],
+        outputs: ['Committed spec updates & cleaned questions files', 'Active auto/<slug> worktrees synced with latest specs from main', 'Updated active/<slug>/ mirror and status drift indicators'],
+        notes: 'Wording-only notes never interrupt automated runs; signoff [a] and harness_resolve_question(question_id: "all-wording") also sweep them cleanly.',
+        files: ['cli/Sources/HarnessCore/RunPlanOrchestrator.swift', 'cli/Sources/HarnessCore/RunsManager.swift', 'cli/Sources/HarnessCore/DesignerBridge.swift', 'cli/Sources/HarnessCore/Arbiter.swift']
       },
       merge: {
         badge: 'STAGE 6 • HUMAN CHECKPOINT #6',
-        title: 'Merge to Main & Clean Run State',
-        summary: 'Once sign-off is approved (and any wording notes are swept), merge the auto/* branch into main and run clean-run.sh to archive timing logs and remove transient run state.',
-        command: 'git checkout main && git merge auto/... && scripts/clean-run.sh',
-        runner: 'Human + core/scripts/clean-run.sh',
-        inputs: ['Clean main working tree after merge'],
-        outputs: ['planning/run/archive/<date>-<branch>/run.log (preserved)', 'Deletes logs/, arbiter/, status.tsv, round counters, design-brief.md'],
-        notes: 'Every ~10 tasks or major feature, do a Periodic Harness Review: check token budget, turn recurring Handover Risks into linters, and prune obsolete rules.',
-        files: ['core/scripts/clean-run.sh', 'README.md']
+        title: 'Auto-Clean Merge, Archive Retention & Prune',
+        summary: 'For parallel runs, run-plan.sh merge <slug> automatically deletes all ephemeral <slug> planning artifacts (plans/, questions/, feedback/, tasks/done/, reviews/, qa/) in a final commit on auto/<slug> before merging into main (rolling back that cleanup commit if a merge conflict occurs), preserving full Git history while keeping main clean.',
+        command: 'scripts/run-plan.sh merge <slug>  •  scripts/run-plan.sh prune [--dry-run]  •  scripts/clean-run.sh',
+        runner: 'Human + Compiled Swift CLI (RunsManager + PlanningCleanup)',
+        inputs: ['Approved auto/<slug> worktree slot (or single-run auto/* branch)', 'Clean main working tree'],
+        outputs: ['Clean merge onto main with zero leftover <slug> planning files (history preserved in Git)', 'planning/run/archive/<date>-<slug>/run.log (automatically retains last 10 archives)', 'Worktree slot & planning/run/active/<slug>/ mirror released'],
+        notes: 'Use scripts/run-plan.sh prune [--dry-run] to sweep historical merged planning files on main without touching active runs (and trim archives to the last 10). Single-run mode uses git merge + scripts/clean-run.sh + prune.',
+        files: ['cli/Sources/HarnessCore/RunsManager.swift', 'cli/Sources/HarnessCore/PlanningCleanup.swift', 'cli/Sources/HarnessCore/CoreCommands.swift']
       }
     };
 
@@ -1360,13 +1392,18 @@
         edges: null
       },
       happy: {
-        caption: 'Happy Path: Design specs on main → Plan → Mandatory Human Approval → Execute all tasks → Review + UI tests pass (scoped --changed or --full) → Human Sign-off [a] → Merge & Clean.',
+        caption: 'Happy Path: Design specs & brief on main → --run <slug> Plan → Mandatory Human Approval (audited on main) → Execute all tasks → Review + UI tests pass → Human Sign-off [a] → merge <slug> (auto-cleans planning & retains last 10 archives).',
         nodes: ['design', 'plan', 'plan-gate', 'execute', 'check-commit', 'review', 'qa', 'merge'],
-        edges: ['design-plan', 'plan-gate', 'gate-exec', 'exec-check', 'check-loop', 'check-review', 'review-qa', 'qa-merge']
+        edges: ['design-plan', 'plan-gate', 'gate-design', 'gate-exec', 'exec-check', 'check-loop', 'check-review', 'review-qa', 'qa-merge']
+      },
+      parallel: {
+        caption: 'Parallel Slots & Designer MCP: Designer stays permanently on main using harness-designer skill + harness mcp (status, read_run, write_brief, plan, execute w/ confirmed_by_human, resolve_question, sync_specs), while --run <slug> runs in ../<repo>-wt/slot-1..N, mirrors into active/<slug>/, syncs committed main specs, and auto-cleans on merge.',
+        nodes: ['design', 'plan', 'plan-gate', 'execute', 'applier', 'answer', 'merge'],
+        edges: ['design-plan', 'plan-gate', 'gate-design', 'gate-exec', 'applier-resume']
       },
       question: {
-        caption: 'Blocking Question: Any agent logs a blocker in QUESTIONS.md → Read-only Spec Arbiter resolves false blockers silently OR asks Human ([1..N] Spec Applier / [c] / [d] / [s]) → answer sweeps parked + wording notes.',
-        nodes: ['plan', 'execute', 'review', 'qa-triage', 'arbiter', 'applier', 'answer'],
+        caption: 'Blocking Question & Spec Sync: Any agent logs a blocker → Read-only Spec Arbiter resolves false blockers silently OR asks Human ([1..N] Spec Applier / [c] Design Chat on main + auto-sync / [d] / [s]) → answer / sync-specs sweeps parked & wording notes.',
+        nodes: ['design', 'plan', 'execute', 'review', 'qa-triage', 'arbiter', 'applier', 'answer'],
         edges: ['any-arbiter', 'arbiter-applier', 'applier-resume']
       },
       'review-fix': {
@@ -1375,7 +1412,7 @@
         edges: ['exec-check', 'check-loop', 'check-review', 'review-fix']
       },
       'qa-round': {
-        caption: 'Sign-off Feedback Loop: Human submits feedback via signoff [f] → Planner creates fix tasks + paired regression tests (with Feedback Coverage in PLAN.md) → Mandatory Approval → Execute → Fix-round Review → Sign-off.',
+        caption: 'Sign-off Feedback Loop: Human submits feedback via signoff [f] → Planner creates fix tasks + paired regression tests (with Feedback Coverage in plan file) → Mandatory Approval → Execute → Fix-round Review → Sign-off.',
         nodes: ['qa', 'qa-triage', 'plan-gate', 'execute', 'check-commit', 'review'],
         edges: ['qa-triage', 'triage-exec', 'gate-exec', 'exec-check', 'check-review', 'review-qa']
       },
