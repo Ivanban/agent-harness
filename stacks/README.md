@@ -62,7 +62,7 @@ stacks/<name>/
 ```
 
 - **`defaultProjectRules`** *(optional)*: path of the project-rules stub created by `bin/init.sh` (defaults to `docs/project-rules.md`).
-- **`toolVars`** *(optional)*: default values for `${VAR}` placeholders inside `roleTools` (overridable via environment variables or `scripts/automation.env`). Keeps `core/scripts/run-plan.sh` free of stack-specific tool prefixes.
+- **`toolVars`** *(optional)*: default values for `${VAR}` placeholders inside `roleTools` (overridable via environment variables or `scripts/automation.env`). Keeps `HarnessCore` / `run-plan` free of stack-specific tool prefixes.
 
 ### Skill strategies
 

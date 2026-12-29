@@ -51,7 +51,7 @@ flowchart LR
 
 | Role | Configured via (`scripts/automation.env`) | Recommended model tier | Does | Never does |
 |---|---|---|---|---|
-| **Designer** | Developer + chat model | Strong reasoning | Makes design decisions, writes `docs/spec/`, `docs/design/`, and optional `planning/run/design-brief.md` | Writes production code |
+| **Designer** | Developer + chat model (`harness-designer` skill + `harness mcp`) | Strong reasoning | Works on `main` only: writes `docs/spec/`, `docs/design/`, `planning/run/briefs/<slug>.md`, audits plans via `harness_read_run` / `planning/run/active/<slug>/`, triggers `plan`/`execute` (with approval), resolves questions & syncs specs | Writes production code, opens worktrees, auto-commits on `main` |
 | **Planner** | `PLANNER_RUNNER` / `PLANNER_MODEL` | Strong reasoning | Reads specs (and `planning/run/design-brief.md`), writes tasks (`planning/tasks/pending/`) and `planning/PLAN.md` | Edits code or specs, runs shell commands |
 | **Executor** | `EXECUTOR_RUNNER` / `EXECUTOR_MODEL` (escalates to `ESCALATION_*`) | Fast or mid-tier coding | Implements one task in a fresh session, runs `scripts/build.sh`, writes `## Handover` | Commits, edits specs/harness, runs the app |
 | **Tester** | `TESTER_RUNNER` / `TESTER_MODEL` (separate session) | Mid-tier / strong coding *(avoid flash/small, esp. for UI tests)* | Writes unit and UI/E2E tests strictly from spec rules (public signatures for unit tests; view structure/identifiers for UI tests) and checks that they compile | Runs tests (the script does), edits production code, alters expected values to match buggy code |
@@ -77,7 +77,7 @@ agent-harness/
 ├── bin/
 │   ├── harness-exec           # Minimal POSIX launcher (resolves/downloads/verifies cached Swift binaries)
 │   ├── harness-exec.ps1       # Minimal Windows PowerShell launcher
-│   ├── harness                # Delegates to compiled `harness` binary (init, sync, update, doctor, runs, arbiter, qa-results, check, clean-run, follow-log, run-plan)
+│   ├── harness                # Delegates to compiled `harness` binary (init, sync, update, doctor, runs, arbiter, qa-results, check, clean-run, follow-log, run-plan, mcp)
 │   ├── harness-ios            # Delegates to compiled `harness-ios` binary (SwiftSyntax SW7/SW11/SW12 lint, slot-env, pick-simulator, review-context, update-skills)
 │   ├── harness-web            # Delegates to compiled `harness-web` binary (lint-guards)
 │   ├── harness-android        # Delegates to compiled `harness-android` binary (lint-guards)
@@ -90,10 +90,12 @@ agent-harness/
 │   ├── AGENTS.md              # Universal coding-agent instructions (synced to project root)
 │   ├── CLAUDE.md              # @AGENTS.md (synced to project root)
 │   ├── docs/
-│   │   ├── AUTOMATION.md      # Universal Planner / Executor / Tester / Reviewer / Spec Arbiter rules
+│   │   ├── AUTOMATION.md      # Universal Designer / Planner / Executor / Tester / Reviewer / Spec Arbiter rules
 │   │   ├── DOC-FORMAT.md      # Spec and Markdown documentation conventions
 │   │   ├── TASK-FORMAT.md     # Task file format and Verification types
 │   │   └── QA-FORMAT.md       # Manual QA file format and fix-round rules
+│   ├── skills/
+│   │   └── harness-designer/  # Bundled core skill synced to .agents/skills/harness-designer/SKILL.md
 │   └── templates/
 │       ├── QUESTIONS.md       # Starter open-questions log
 │       └── automation.env     # Starter per-role CLI runner, model-tier & limit config
@@ -110,13 +112,20 @@ agent-harness/
     │   ├── swiftlint-base.yml # Reusable SwiftLint base configuration
     │   ├── scripts/           # Reusable swiftlint.sh and Xcode update-skills.sh
     │   └── templates/         # Starter harness.json, build.sh, test.sh
-    └── android-kotlin/        # Reusable Android / Kotlin / Jetpack Compose stack pack
-        ├── stack.json         # Recommended MCPs (Context7), Gradle/manifest protections, CLI prereqs, role tools
-        ├── SETUP.md           # Step-by-step developer onboarding for Android
-        ├── rules.md           # Reusable Kotlin & Jetpack Compose rules (KC1–KC10)
-        ├── automation.md      # Android Planner / Tester / Reviewer addendum (Robolectric UI tests, @Ignore)
-        ├── detekt-base.yml    # Reusable Detekt base configuration
-        ├── scripts/           # Reusable lint-guards.sh (bans lint suppressions & GlobalScope)
+    ├── android-kotlin/        # Reusable Android / Kotlin / Jetpack Compose stack pack
+    │   ├── stack.json         # Recommended MCPs (Context7), Gradle/manifest protections, CLI prereqs, role tools
+    │   ├── SETUP.md           # Step-by-step developer onboarding for Android
+    │   ├── rules.md           # Reusable Kotlin & Jetpack Compose rules (KC1–KC10)
+    │   ├── automation.md      # Android Planner / Tester / Reviewer addendum (Robolectric UI tests, @Ignore)
+    │   ├── detekt-base.yml    # Reusable Detekt base configuration
+    │   ├── scripts/           # Reusable lint-guards.sh (bans lint suppressions & GlobalScope)
+    │   └── templates/         # Starter harness.json, build.sh, test.sh, ui-test.sh
+    └── web-ts/                # Reusable TypeScript web stack pack (Next.js App Router, React, Tailwind, Bun)
+        ├── stack.json         # Recommended MCPs (Context7), config/lockfile protections, Bun/Node prereqs, role tools
+        ├── SETUP.md           # Step-by-step developer onboarding for Web TypeScript
+        ├── rules.md           # Reusable TypeScript, Next.js & React rules (WT1–WT10)
+        ├── automation.md      # Web Planner / Tester / Reviewer addendum (Playwright E2E, test.failing)
+        ├── scripts/           # Reusable lint-guards.sh (bans lint/TS suppressions, XSS, stray logs, server env leaks)
         └── templates/         # Starter harness.json, build.sh, test.sh, ui-test.sh
 ```
 
@@ -241,6 +250,23 @@ For single-run mode, merge `auto/...` into `main`, archive timings, and optional
 ```sh
 scripts/clean-run.sh
 scripts/run-plan.sh prune [--dry-run]
+```
+
+### Parallel runs quick reference
+
+Run multiple independent phases concurrently in reusable Git worktree slots (`../<repo>-wt/slot-1..N`, branch `auto/<slug>`) while your Designer chat stays on `main`:
+
+```sh
+scripts/run-plan.sh --run <slug> plan "<phase>"     # allocates slot, guards dirty specs, auto-copies briefs/<slug>.md
+scripts/run-plan.sh --run <slug> execute            # executes tasks + review in isolated slot
+scripts/follow-log.sh --run <slug>                  # live log stream for a parallel run
+scripts/run-plan.sh status                          # shows slots, stages, questions, review verdicts & spec sync drift
+scripts/run-plan.sh sync-specs [<slug>|--all]       # pulls committed docs/spec/ updates from main into active worktrees
+scripts/run-plan.sh answer --all                    # triages parked questions across all active runs
+scripts/run-plan.sh --run <slug> signoff            # review Sign-off Brief -> [a] approve or [f] feedback
+scripts/run-plan.sh merge <slug>                    # auto-cleans planning artifacts, merges to main, checks & releases slot
+scripts/run-plan.sh clean <slug> [--force]          # discards/releases a slot
+scripts/run-plan.sh prune [--dry-run]               # sweeps historical merged planning files on main + trims archives
 ```
 
 ---

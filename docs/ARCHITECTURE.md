@@ -8,18 +8,18 @@ This page mirrors all four views in GitHub-native Mermaid diagrams and tables so
 
 ## 1. End-to-End Lifecycle
 
-`scripts/run-plan.sh` owns Git branches, dependency scheduling, retries, checks, and commits. Every role's CLI runner (`claude`, `opencode`, `agy`, `gemini`, `codex`, or `custom`) and model are configured independently in `scripts/automation.env`. Agents never commit and never edit `docs/spec/` without explicit human approval.
+`scripts/run-plan.sh` (`harness run-plan`) owns Git branches, parallel worktree slots (`--run <slug>`), dependency scheduling, retries, checks, spec sync, commits, and pre-merge planning cleanup. Every role's CLI runner (`claude`, `opencode`, `agy`, `gemini`, `codex`, or `custom`) and model are configured independently in `scripts/automation.env`. Agents never commit and never edit `docs/spec/` without explicit human approval; the harness never auto-commits on `main`.
 
 ```mermaid
 flowchart LR
-    subgraph MainStart ["Branch: main"]
+    subgraph MainStart ["Branch: main (Designer stays here)"]
         Setup["0. Setup & Sync<br/>harness init + harness sync"]
-        Design["1. Design (Human)<br/>docs/spec/ + design-brief.md"]
+        Design["1. Design (Human + Designer chat)<br/>docs/spec/ + briefs/&lt;slug&gt;.md<br/>harness mcp + harness-designer skill"]
     end
 
-    subgraph AutoBranch ["Branch: auto/YYYYMMDD-HHMM"]
-        Plan["2. Plan (Planner)<br/>run-plan.sh plan"]
-        PlanGate{"Human Plan Approval<br/>(mandatory)"}
+    subgraph AutoBranch ["Worktree slot: auto/&lt;slug&gt; (or auto/YYYYMMDD-HHMM)"]
+        Plan["2. Plan (Planner)<br/>run-plan.sh --run &lt;slug&gt; plan"]
+        PlanGate{"Human Plan Approval<br/>(audited on main via<br/>MCP or active/&lt;slug&gt;/)"}
         Exec["3. Execute (Coding / Test)<br/>Executor / Tester"]
         Check["Scripted Gates<br/>check.sh + ui-test.sh + commit"]
         Spike["Spike Gate<br/>(Human validates)"]
@@ -28,18 +28,19 @@ flowchart LR
         Feedback["5b. Feedback Planner<br/>fix + regression test tasks"]
     end
 
-    subgraph Triage ["Question Triage Subsystem"]
+    subgraph Triage ["Question Triage & Spec Sync"]
         Arbiter["Spec Arbiter (Read-only)<br/>resolved vs needs-human"]
-        Applier["Human + Spec Applier<br/>[1..N] / [c] / [d] / [s]"]
-        Answer["Batch Sweep<br/>run-plan.sh answer"]
+        Applier["Human + Spec Applier<br/>[1..N] / [c] on main / [d] / [s]"]
+        Answer["Batch Sweep & Sync<br/>run-plan.sh answer / sync-specs"]
     end
 
     subgraph MainEnd ["Back on main"]
-        Merge["6. Merge & Clean<br/>git merge + clean-run.sh"]
+        Merge["6. Merge & Clean<br/>run-plan.sh merge &lt;slug&gt;<br/>(auto-cleans planning/ + keeps last 10 archives)"]
     end
 
-    Design -->|spec on main| Plan
+    Design -->|committed spec + brief| Plan
     Plan --> PlanGate
+    PlanGate -.->|read-only mirror + MCP| Design
     PlanGate -->|approved| Exec
     Exec --> Check
     Check -->|next ready task| Exec
@@ -52,22 +53,22 @@ flowchart LR
     Feedback -->|human approves| PlanGate
     Signoff -->|"[a] approve"| Merge
 
-    AutoBranch -.->|blocking QUESTIONS.md| Arbiter
+    AutoBranch -.->|blocking questions| Arbiter
     Arbiter -.->|resolved: silent retry| Exec
     Arbiter -.->|needs-human| Applier
-    Applier -.->|parked + wording| Answer
+    Applier -.->|parked + wording + sync-specs| Answer
 ```
 
 ### The 6 Human Checkpoints
 
 | # | Checkpoint | When it triggers | What you do |
 |---|---|---|---|
-| 1 | **Plan approval** *(mandatory)* | After `run-plan.sh plan` (and after feedback fix planning) | Review `planning/PLAN.md` and `planning/tasks/pending/`, then run `execute` |
-| 2 | **Unresolved blocking question** | Spec Arbiter returns `VERDICT: needs-human` | Pick `[1..N]` (Spec Applier), `[c]` (Design Chat), `[d]` (inline session), `[s]` (park), or `[q]` (stop) |
+| 1 | **Plan approval** *(mandatory)* | After `run-plan.sh plan` / `harness_plan` (and after feedback fix planning) | Review the plan & tasks (in worktree, via `harness_read_run`, or in `planning/run/active/<slug>/` on `main`), then approve `execute` |
+| 2 | **Unresolved blocking question** | Spec Arbiter returns `VERDICT: needs-human` | Pick `[1..N]` (Spec Applier), `[c]` (Design Chat on `main` + auto-sync into `auto/<slug>`), `harness_resolve_question` via MCP, `[d]` (inline session), `[s]` (park), or `[q]` (stop) |
 | 3 | **Exhausted task retries** | Fails after `MAX_ATTEMPTS` + `ESCALATION_MODEL` (or runner crash) | Fix cause and press `Enter` (retry), `s` (park & skip), or `q` (stop) |
 | 4 | **Spike gate** | A `Verification: spike` task commits | Validate the spike verification file in the real environment before dependent tasks run |
-| 5 | **Human sign-off & feedback** | Reviewer outputs `VERDICT: pass` + `## Sign-off Brief` | Smoke-test build, then run `scripts/run-plan.sh signoff`: `[a]` approve or `[f]` submit feedback |
-| 6 | **Merge & clean** | Sign-off is approved (or final review escalation) | Sweep wording notes (offered in `signoff`), merge `auto/*` to `main`, run `scripts/clean-run.sh` |
+| 5 | **Human sign-off & feedback** | Reviewer outputs `VERDICT: pass` + `## Sign-off Brief` | Smoke-test build, then run `scripts/run-plan.sh [--run <slug>] signoff`: `[a]` approve or `[f]` submit feedback |
+| 6 | **Merge & clean** | Sign-off is approved (or final review escalation) | Sweep wording notes (offered in `signoff`), then run `scripts/run-plan.sh merge <slug>` (auto-cleans `<slug>`'s planning artifacts before merging into `main`, archives `run.log` keeping last 10, releases slot) or `git merge` + `scripts/clean-run.sh` + `scripts/run-plan.sh prune` for single-run mode |
 
 ---
 
@@ -111,7 +112,7 @@ flowchart TD
     Verdict -->|VERDICT: resolved| Silent["False Blocker Resolved<br/>Quotes verbatim rule, removes question,<br/>retries agent with citation"]
     Verdict -->|VERDICT: needs-human| Prompt["Interactive Human Prompt<br/>Shows Context + Option 1..N + exact spec patches<br/>(No TTY: auto-parks for run-plan.sh answer)"]
     Prompt -->|"[1..N]"| Apply["Spec Applier (no shell)<br/>Applies exact patch, cleans QUESTIONS.md,<br/>commits snapshot diff, resumes keeping WIP"]
-    Prompt -->|"[c]"| Chat["Copies synced Design Chat brief<br/>(includes spec commits since base)"]
+    Prompt -->|"[c]"| Chat["Design Chat on main + Sync<br/>Updates & commits docs/spec/ on main,<br/>syncs into auto/&lt;slug&gt; & clears question<br/>(via Enter or harness_resolve_question MCP)"]
     Prompt -->|"[d]"| Inline["Inline interactive session<br/>(ARBITER_RUNNER, commits diff)"]
     Prompt -->|"[s] / [q]"| Park["Commits QUESTIONS.md, stashes WIP,<br/>continues independent tasks (or stops)"]
 ```
@@ -124,7 +125,7 @@ Every automated role is constrained twice: **at runtime** (runner permissions/mo
 
 | Role | Config (`automation.env`) | Recommended Tier | Allowed Tools / Writes | Hard-Denied / Never Does | Enforcement Layer |
 |---|---|---|---|---|---|
-| **Designer** | Human + chat model | Strong reasoning | `docs/spec/`, `docs/design/`, optional `planning/run/design-brief.md` | Never writes production code | Human workflow |
+| **Designer** | Human + chat model (`harness-designer` skill + `harness mcp`) | Strong reasoning | Works on `main` only: `docs/spec/`, `docs/design/`, `planning/run/briefs/<slug>.md`, plus Designer MCP tools (`harness_status`, `harness_read_run`, `harness_write_brief`, `harness_plan`, `harness_execute`, `harness_resolve_question`, `harness_sync_specs`) | Never writes production code, never opens worktrees, never auto-commits on `main`, never executes without human confirmation | Human workflow + `HARNESS_HEADLESS=1` guard (MCP disabled for automated agents) |
 | **Planner** | `PLANNER_RUNNER` / `PLANNER_MODEL` | Strong reasoning | Read, Grep, Glob, Write, Edit + stack docs MCP; writes `planning/**` only | No shell; never edits code, specs, or harness files | Runner settings/mode + `verify-paths planner_reviewer` |
 | **Executor** | `EXECUTOR_RUNNER` / `EXECUTOR_MODEL` → `ESCALATION_*` | Fast or mid-tier coding | Listed source files, task `## Handover`, `QUESTIONS.md`, `scripts/build.sh` | No `git commit/push/reset/log/show`; denied `docs/spec/**`, `.harness/**`, `scripts/**`, `done/**`, `PLAN.md`, raw build tools | Runner config + `verify-paths executor` |
 | **Tester** | `TESTER_RUNNER` / `TESTER_MODEL` → `ESCALATION_*` | Mid-tier / strong coding *(avoid flash/small, esp. for UI tests)* | ONLY `testPaths`, active task file, `QUESTIONS.md`, `scripts/test.sh --build-only` / `ui-test.sh --build-only` | Default-deny edit (`*`); never runs tests (the script does), never edits production code, never reads unit function bodies, never alters expected values for bugs | Runner config + `verify-paths tester` |
@@ -165,9 +166,9 @@ flowchart LR
     end
 
     subgraph Outputs ["3. Generated Configs & Runtime State"]
-        AgentOut["Agent Rules & Tool Configs<br/>AGENTS.md, CLAUDE.md, .mcp.json<br/>.claude/*.json, opencode.json, .opencode/agents/*"]
+        AgentOut["Agent Rules, Skills & Tool Configs<br/>AGENTS.md, CLAUDE.md, .mcp.json (incl. harness mcp)<br/>.claude/*.json, opencode.json, .opencode/agents/*<br/>.agents/skills/harness-designer/SKILL.md"]
         Wrappers["Script Wrappers<br/>scripts/{run-plan,check,follow-log,clean-run,update}.sh"]
-        Planning["Planning Workspace<br/>Committed: PLAN.md, QUESTIONS.md, FEEDBACK.md, tasks/, reviews/<br/>Gitignored (planning/run/): logs/, arbiter/, status.tsv, run.log"]
+        Planning["Planning Workspace<br/>On auto/&lt;slug&gt; (auto-cleaned on merge): plans/, tasks/, questions/, feedback/, reviews/, qa/<br/>Gitignored on main (planning/run/): briefs/, active/&lt;slug&gt;/ mirror, archive/ (last 10), logs/, arbiter/"]
     end
 
     Upstream -.-> Vendored

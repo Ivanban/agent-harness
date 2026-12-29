@@ -1,6 +1,6 @@
 # Contributing
 
-Contributions are welcome — especially new technology stack packs (`stacks/<name>/`), bug fixes in `bin/` or `core/scripts/`, and clearer documentation.
+Contributions are welcome — especially new technology stack packs (`stacks/<name>/`), bug fixes in `cli/Sources/`, `bin/`, or `core/`, and clearer documentation.
 
 ## Adding a new stack pack
 
