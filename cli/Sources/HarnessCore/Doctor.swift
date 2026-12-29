@@ -55,6 +55,48 @@ public enum Doctor {
         return order.map { ($0, byRunner[$0] ?? []) }
     }
 
+    /// Checks whether a Claude Code plugin (e.g. `xcode-integration`) is installed by reading
+    /// `<CLAUDE_CONFIG_DIR|~/.claude>/plugins/installed_plugins.json` (or `settings.json` `enabledPlugins`).
+    /// Returns the installed version string (possibly empty) if installed, or `nil` if not detected.
+    public static func claudePluginInstalledVersion(
+        name: String,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String? {
+        let configDir: URL
+        if let explicit = environment["CLAUDE_CONFIG_DIR"], !explicit.isEmpty {
+            configDir = URL(fileURLWithPath: (explicit as NSString).expandingTildeInPath)
+        } else if let home = environment["HOME"], !home.isEmpty {
+            configDir = URL(fileURLWithPath: home).appendingPathComponent(".claude")
+        } else {
+            configDir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".claude")
+        }
+
+        let installedPath = configDir.appendingPathComponent("plugins/installed_plugins.json")
+        if let doc = try? HarnessConfig.loadJSONObject(at: installedPath),
+           let plugins = doc["plugins"] as? [String: Any] {
+            for (key, value) in plugins where key == name || key.hasPrefix("\(name)@") {
+                if let entries = value as? [[String: Any]], let first = entries.first {
+                    return (first["version"] as? String) ?? ""
+                }
+                if let entry = value as? [String: Any], !entry.isEmpty {
+                    return (entry["version"] as? String) ?? ""
+                }
+            }
+        }
+
+        let settingsPath = configDir.appendingPathComponent("settings.json")
+        if let doc = try? HarnessConfig.loadJSONObject(at: settingsPath),
+           let enabled = doc["enabledPlugins"] as? [String: Any] {
+            for (key, value) in enabled where key == name || key.hasPrefix("\(name)@") {
+                if (value as? Bool) == true {
+                    return ""
+                }
+            }
+        }
+
+        return nil
+    }
+
     public static func run(
         projectRoot: URL,
         harnessDir: URL,
@@ -189,11 +231,25 @@ public enum Doctor {
                 let pName = "\(plugin["name"] ?? "")"
                 let agent = "\(plugin["agent"] ?? "agent")"
                 let req = "\(plugin["requiredFor"] ?? "stack")"
-                print("  plugin: \(pName) (\(agent)) — for \(req)")
-                if let inst = plugin["install"] as? String, !inst.isEmpty {
+                let inst = (plugin["install"] as? String) ?? ""
+                let manual = (plugin["manualSetup"] as? String) ?? ""
+
+                if (agent == "claude-code" || agent == "claude"),
+                   let installedVer = claudePluginInstalledVersion(name: pName, environment: environment) {
+                    let verLabel = installedVer.isEmpty ? agent : "\(installedVer), \(agent)"
+                    print("  \(okTag) \(pName) (\(verLabel)) — for \(req)")
+                    continue
+                }
+
+                if agent == "claude-code" || agent == "claude" {
+                    print("  \(noteTag) \(pName) (\(agent)) not installed — for \(req)")
+                } else {
+                    print("  plugin: \(pName) (\(agent)) — for \(req)")
+                }
+                if !inst.isEmpty {
                     print("    install: \(inst)")
                 }
-                if let manual = plugin["manualSetup"] as? String, !manual.isEmpty {
+                if !manual.isEmpty {
                     print("    manual:  \(manual)")
                 }
             }

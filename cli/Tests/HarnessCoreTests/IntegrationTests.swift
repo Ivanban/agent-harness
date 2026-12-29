@@ -770,4 +770,95 @@ struct IntegrationTests {
         // Cleanup remaining slot.
         #expect(try RunsManager.clean(slug: "active", deleteWorktree: true, force: true) == 0)
     }
+
+    @Test func doctorDetectsInstalledClaudePlugins() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("claude-plugins-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tmp) }
+        try fm.createDirectory(at: tmp.appendingPathComponent("plugins"), withIntermediateDirectories: true)
+
+        try """
+        {
+          "version": 2,
+          "plugins": {
+            "xcode-integration@xcode": [
+              { "scope": "user", "version": "1.0.0" }
+            ]
+          }
+        }
+        """.write(to: tmp.appendingPathComponent("plugins/installed_plugins.json"), atomically: true, encoding: .utf8)
+
+        let env = ["CLAUDE_CONFIG_DIR": tmp.path]
+        #expect(Doctor.claudePluginInstalledVersion(name: "xcode-integration", environment: env) == "1.0.0")
+        #expect(Doctor.claudePluginInstalledVersion(name: "missing-plugin", environment: env) == nil)
+
+        // Fallback to settings.json `enabledPlugins` when installed_plugins.json is absent.
+        let tmp2 = fm.temporaryDirectory.appendingPathComponent("claude-settings-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tmp2) }
+        try fm.createDirectory(at: tmp2, withIntermediateDirectories: true)
+        try """
+        {
+          "enabledPlugins": {
+            "xcode-integration@xcode": true,
+            "disabled-one@market": false
+          }
+        }
+        """.write(to: tmp2.appendingPathComponent("settings.json"), atomically: true, encoding: .utf8)
+
+        let env2 = ["CLAUDE_CONFIG_DIR": tmp2.path]
+        #expect(Doctor.claudePluginInstalledVersion(name: "xcode-integration", environment: env2) == "")
+        #expect(Doctor.claudePluginInstalledVersion(name: "disabled-one", environment: env2) == nil)
+    }
+
+    @Test func updateDelegatesSyncToNewlyVendoredLauncher() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("update-delegate-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tmp) }
+
+        let proj = tmp.appendingPathComponent("proj")
+        let fakeHarness = tmp.appendingPathComponent("fake-harness")
+        try initGitRepo(at: proj)
+        try initGitRepo(at: fakeHarness)
+
+        try fm.copyItem(at: Self.harnessRoot.appendingPathComponent("bin"), to: fakeHarness.appendingPathComponent("bin"))
+        try fm.copyItem(at: Self.harnessRoot.appendingPathComponent("core"), to: fakeHarness.appendingPathComponent("core"))
+        try fm.copyItem(at: Self.harnessRoot.appendingPathComponent("LICENSE"), to: fakeHarness.appendingPathComponent("LICENSE"))
+        try fm.copyItem(at: Self.harnessRoot.appendingPathComponent("README.md"), to: fakeHarness.appendingPathComponent("README.md"))
+
+        // Replace bin/harness in fakeHarness with a stub that reports --version and records delegated `sync` calls.
+        let marker = tmp.appendingPathComponent("delegated-sync.txt")
+        try """
+        #!/bin/sh
+        if [ "${1:-}" = "--version" ]; then
+            echo "v9.9.9-test"
+            exit 0
+        fi
+        if [ "${1:-}" = "sync" ]; then
+            printf 'delegated:%s\\n' "$HARNESS_PROJECT_ROOT" > "\(marker.path)"
+            exit 0
+        fi
+        exit 0
+        """.write(to: fakeHarness.appendingPathComponent("bin/harness"), atomically: true, encoding: .utf8)
+        try PlatformUtils.setExecutable(fakeHarness.appendingPathComponent("bin/harness"))
+
+        _ = try ProcessRunner.git(["add", "-A"], cwd: fakeHarness)
+        _ = try ProcessRunner.git(["commit", "-q", "-m", "fake v9.9.9"], cwd: fakeHarness)
+
+        // Bootstrap project with real harness first, then update from fakeHarness.
+        #expect(try InitManager.run(options: .init(
+            stack: "none",
+            projectName: "DelegateApp",
+            harnessDir: Self.harnessRoot,
+            projectRoot: proj
+        )) == 0)
+
+        #expect(try UpdateManager.update(
+            options: .init(fromDir: fakeHarness.path, force: true, noDoctor: true),
+            projectRoot: proj
+        ) == 0)
+
+        #expect(fm.fileExists(atPath: marker.path))
+        let content = try String(contentsOf: marker, encoding: .utf8)
+        #expect(content.contains(proj.standardizedFileURL.resolvingSymlinksInPath().path))
+    }
 }

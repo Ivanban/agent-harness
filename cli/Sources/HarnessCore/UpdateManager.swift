@@ -526,25 +526,91 @@ public enum UpdateManager {
         let stackStr = stacks.isEmpty ? "none" : stacks.joined(separator: ", ")
         print("vendored: .harness (\(fileCount) files, stacks: \(stackStr)) from \(sourceDesc)")
 
+        var childEnv = ProcessInfo.processInfo.environment
+        childEnv["HARNESS_PROJECT_ROOT"] = projectRoot.path
+        childEnv.removeValue(forKey: "HARNESS_DIR")
+
         // Pre-warm companion stack binaries when updating to a tagged v* release (non-fatal if offline).
         if localSrc == nil && ref.hasPrefix("v") {
             if let cfg = try? HarnessConfig.loadMerged(projectRoot: projectRoot, harnessDir: harnessDir) {
-                let tools = ["harness"] + cfg.stackCLIs
                 let execShim = harnessDir.appendingPathComponent("bin/harness-exec")
                 if fm.fileExists(atPath: execShim.path) && PlatformUtils.isExecutable(execShim) {
-                    for tool in tools {
-                        _ = try? ProcessRunner.run(executable: execShim.path, arguments: [tool, "--version"], cwd: projectRoot, check: false)
+                    for tool in cfg.stackCLIs {
+                        _ = try? ProcessRunner.run(
+                            executable: execShim.path,
+                            arguments: [tool, "--version"],
+                            cwd: projectRoot,
+                            environment: childEnv,
+                            check: false
+                        )
                     }
                 }
             }
         }
 
+        guard !options.noSync || !options.noDoctor else {
+            return 0
+        }
+
+        // Delegate `sync` and `doctor` to the newly-vendored harness binary so upgrades always execute
+        // the NEW version's sync/doctor logic rather than the old in-process binary.
+        let launchSpec: (executable: String, prefixArgs: [String])? = {
+            #if os(Windows)
+            let psScript = harnessDir.appendingPathComponent("bin/harness.ps1")
+            guard fm.fileExists(atPath: psScript.path),
+                  let ps = ProcessRunner.findExecutable("pwsh", environment: childEnv)?.path
+                      ?? ProcessRunner.findExecutable("powershell", environment: childEnv)?.path else {
+                return nil
+            }
+            return (ps, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", psScript.path])
+            #else
+            let shLauncher = harnessDir.appendingPathComponent("bin/harness")
+            guard fm.fileExists(atPath: shLauncher.path), PlatformUtils.isExecutable(shLauncher) else {
+                return nil
+            }
+            return (shLauncher.path, [])
+            #endif
+        }()
+
+        var canDelegateToNewBinary = false
+        if let spec = launchSpec {
+            let probe = try? ProcessRunner.run(
+                executable: spec.executable,
+                arguments: spec.prefixArgs + ["--version"],
+                cwd: projectRoot,
+                environment: childEnv,
+                check: false
+            )
+            if probe?.succeeded == true {
+                canDelegateToNewBinary = true
+            }
+        }
+
         if !options.noSync {
-            let rc = try SyncEngine.sync(projectRoot: projectRoot, harnessDir: harnessDir, checkOnly: false)
-            if rc != 0 { return rc }
+            if canDelegateToNewBinary, let spec = launchSpec {
+                let rc = try ProcessRunner.runPassthrough(
+                    executable: spec.executable,
+                    arguments: spec.prefixArgs + ["sync"],
+                    cwd: projectRoot,
+                    environment: childEnv
+                )
+                if rc != 0 { return rc }
+            } else {
+                let rc = try SyncEngine.sync(projectRoot: projectRoot, harnessDir: harnessDir, checkOnly: false)
+                if rc != 0 { return rc }
+            }
         }
         if !options.noDoctor {
-            _ = try Doctor.run(projectRoot: projectRoot, harnessDir: harnessDir)
+            if canDelegateToNewBinary, let spec = launchSpec {
+                _ = try ProcessRunner.runPassthrough(
+                    executable: spec.executable,
+                    arguments: spec.prefixArgs + ["doctor"],
+                    cwd: projectRoot,
+                    environment: childEnv
+                )
+            } else {
+                _ = try Doctor.run(projectRoot: projectRoot, harnessDir: harnessDir)
+            }
         }
         return 0
     }
