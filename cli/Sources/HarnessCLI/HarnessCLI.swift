@@ -789,8 +789,17 @@ struct MCPCmd: ParsableCommand {
         abstract: "Run the built-in STDIO MCP server for Designer <-> Planner communication."
     )
 
+    @Option(name: .long, help: "Explicit project repository root (overrides CWD and $HARNESS_DIR/.. fallback).")
+    var repo: String?
+
     mutating func run() throws {
-        let rc = MCPServer.run()
+        let explicitRoot: URL? = repo.flatMap { raw -> URL? in
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            let expanded = (trimmed as NSString).expandingTildeInPath
+            return URL(fileURLWithPath: expanded)
+        }
+        let rc = MCPServer.run(projectRoot: explicitRoot)
         if rc != 0 { throw ExitCode(rc) }
     }
 }

@@ -35,6 +35,7 @@ stacks/<name>/
       "purpose": "Up-to-date library documentation",
       "claude": { "type": "http", "url": "https://mcp.context7.com/mcp" },
       "opencode": { "type": "remote", "url": "https://mcp.context7.com/mcp" },
+      "antigravity": { "url": "https://mcp.context7.com/mcp" },
       "claudeToolPrefix": "mcp__context7",
       "roles": ["planner", "executor", "reviewer"]
     }

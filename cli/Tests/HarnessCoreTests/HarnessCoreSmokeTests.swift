@@ -212,6 +212,10 @@ struct HarnessCoreTests {
         #expect(fm.fileExists(atPath: proj.appendingPathComponent("harness.json").path))
         #expect(fm.fileExists(atPath: proj.appendingPathComponent(".harness/.vendored.json").path))
         #expect(fm.fileExists(atPath: proj.appendingPathComponent(".mcp.json").path))
+        #expect(fm.fileExists(atPath: proj.appendingPathComponent(".agents/plugins/harness/plugin.json").path))
+        #expect(fm.fileExists(atPath: proj.appendingPathComponent(".agents/plugins/harness/mcp_config.json").path))
+        #expect(fm.fileExists(atPath: proj.appendingPathComponent(".codex/config.toml").path))
+        #expect(fm.fileExists(atPath: proj.appendingPathComponent(".gemini/settings.json").path))
         #expect(fm.fileExists(atPath: proj.appendingPathComponent("scripts/run-plan.sh").path))
 
         // Sync --check should pass cleanly.

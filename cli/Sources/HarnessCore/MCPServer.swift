@@ -2,17 +2,109 @@ import Foundation
 
 /// Built-in STDIO JSON-RPC 2.0 MCP server exposing Designer <-> Planner harness tools.
 /// Hard-disabled whenever `HARNESS_HEADLESS=1` is set (automatically set by `AgentRunner.runHeadless`),
-/// ensuring automated Executor/Tester/Planner/Reviewer agents can never invoke Designer control tools.
+/// whenever launched against a parallel-run worktree slot, or when `"harness"` is listed in
+/// `disabledMcpServers` in `harness.json` — ensuring automated Executor/Tester/Planner/Reviewer
+/// agents can never invoke Designer control tools.
 public enum MCPServer {
     public static let supportedProtocolVersion = "2024-11-05"
+
+    private static func gitTopLevel(in dir: URL, environment: [String: String]) -> URL? {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue else {
+            return nil
+        }
+        guard let res = try? ProcessRunner.git(["rev-parse", "--show-toplevel"], cwd: dir, environment: environment, check: false),
+              res.succeeded else {
+            return nil
+        }
+        let top = res.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !top.isEmpty else { return nil }
+        return URL(fileURLWithPath: top).standardizedFileURL.resolvingSymlinksInPath()
+    }
+
+    /// Resolves the project repository root for `harness mcp`.
+    /// Precedence:
+    ///   1. Explicit `--repo <path>` (normalized to its Git toplevel when inside a Git repo).
+    ///   2. `HARNESS_PROJECT_ROOT` environment variable.
+    ///   3. Process CWD (when inside a Git repository).
+    ///   4. `$HARNESS_DIR/..` fallback (exported by `.harness/bin/harness-exec` when an MCP host
+    ///      spawns the server from `/` or `/tmp`).
+    ///   5. Process CWD as final fallback.
+    public static func resolveProjectRoot(
+        explicitRepo: URL? = nil,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        cwd: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+    ) -> URL {
+        if let explicitRepo {
+            let resolved = explicitRepo.standardizedFileURL.resolvingSymlinksInPath()
+            return gitTopLevel(in: resolved, environment: environment) ?? resolved
+        }
+        if let envRoot = environment["HARNESS_PROJECT_ROOT"], !envRoot.isEmpty {
+            let resolved = URL(fileURLWithPath: envRoot).standardizedFileURL.resolvingSymlinksInPath()
+            return gitTopLevel(in: resolved, environment: environment) ?? resolved
+        }
+        let resolvedCWD = cwd.standardizedFileURL.resolvingSymlinksInPath()
+        if let top = gitTopLevel(in: resolvedCWD, environment: environment) {
+            return top
+        }
+        if let rawHarnessDir = environment["HARNESS_DIR"], !rawHarnessDir.isEmpty {
+            let harnessURL = URL(fileURLWithPath: rawHarnessDir).standardizedFileURL.resolvingSymlinksInPath()
+            let parent = harnessURL.deletingLastPathComponent()
+            if let top = gitTopLevel(in: parent, environment: environment) {
+                return top
+            }
+            if FileManager.default.fileExists(atPath: parent.appendingPathComponent("harness.json").path) {
+                return parent
+            }
+            if let top = gitTopLevel(in: harnessURL, environment: environment) {
+                return top
+            }
+            return parent
+        }
+        return resolvedCWD
+    }
+
+    /// Returns `true` when `harness.json` explicitly disables the built-in `harness` MCP server.
+    public static func isDisabledInManifest(projectRoot: URL) -> Bool {
+        let manifestURL = projectRoot.appendingPathComponent("harness.json")
+        guard let doc = try? HarnessConfig.loadJSONObject(at: manifestURL),
+              let disabled = doc["disabledMcpServers"] as? [String] else {
+            return false
+        }
+        return disabled.contains("harness")
+    }
+
+    /// Returns `true` when `projectRoot` is a linked harness parallel-run worktree slot
+    /// (registered in `<commonDir>/harness-runs/slots.json`), providing defense-in-depth
+    /// isolation even if an external MCP host strips `HARNESS_HEADLESS=1`.
+    public static func isHarnessSlotWorktree(_ projectRoot: URL) -> Bool {
+        let resolved = projectRoot.standardizedFileURL.resolvingSymlinksInPath()
+        guard let (mainRoot, commonDir) = try? RunsManager.getRepoTopology(startDir: resolved),
+              resolved.path != mainRoot.path else {
+            return false
+        }
+        let slotsURL = commonDir.appendingPathComponent("harness-runs/slots.json")
+        guard let slotsDoc = try? HarnessConfig.loadJSONObject(at: slotsURL),
+              let slots = slotsDoc["slots"] as? [String: [String: Any]] else {
+            return false
+        }
+        for entry in slots.values {
+            if let wtStr = entry["path"] as? String, !wtStr.isEmpty {
+                let wt = URL(fileURLWithPath: wtStr).standardizedFileURL.resolvingSymlinksInPath()
+                if resolved.path == wt.path || resolved.path.hasPrefix(wt.path + "/") {
+                    return true
+                }
+            }
+        }
+        return false
+    }
 
     /// Runs the blocking STDIO JSON-RPC loop until EOF.
     public static func run(
         projectRoot: URL? = nil,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> Int32 {
-        let root = (projectRoot ?? FileUtilities.resolveRepoRoot(environment: environment))
-            .standardizedFileURL.resolvingSymlinksInPath()
+        let root = resolveProjectRoot(explicitRepo: projectRoot, environment: environment)
 
         while let line = Swift.readLine(strippingNewline: true) {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -63,7 +155,8 @@ public enum MCPServer {
         }
 
         let params = (req["params"] as? [String: Any]) ?? [:]
-        let isHeadless = environment["HARNESS_HEADLESS"] == "1"
+        let isHeadless = environment["HARNESS_HEADLESS"] == "1" || isHarnessSlotWorktree(projectRoot)
+        let isDisabled = isDisabledInManifest(projectRoot: projectRoot)
 
         switch method {
         case "initialize":
@@ -84,7 +177,7 @@ public enum MCPServer {
 
         case "tools/list":
             return okResponse(id: reqID, result: [
-                "tools": isHeadless ? [] : toolDefinitions(),
+                "tools": (isHeadless || isDisabled) ? [] : toolDefinitions(),
             ])
 
         case "tools/call":
@@ -92,6 +185,13 @@ public enum MCPServer {
                 return toolTextResult(
                     id: reqID,
                     text: "error: Harness Designer MCP tools are disabled during headless automated agent runs.",
+                    isError: true
+                )
+            }
+            if isDisabled {
+                return toolTextResult(
+                    id: reqID,
+                    text: "error: Harness Designer MCP server is disabled in harness.json (disabledMcpServers).",
                     isError: true
                 )
             }
@@ -676,6 +776,9 @@ public enum MCPServer {
         runArgs.append(contentsOf: ["plan", topic])
 
         if wait {
+            let prevCwd = FileManager.default.currentDirectoryPath
+            _ = FileManager.default.changeCurrentDirectoryPath(mainRoot.path)
+            defer { _ = FileManager.default.changeCurrentDirectoryPath(prevCwd) }
             var runEnv = environment
             runEnv["HARNESS_PROJECT_ROOT"] = mainRoot.path
             runEnv["HARNESS_NON_INTERACTIVE"] = "1"
@@ -747,6 +850,9 @@ public enum MCPServer {
         let runArgs = ["--run", slug, "--non-interactive", "execute"]
 
         if wait {
+            let prevCwd = FileManager.default.currentDirectoryPath
+            _ = FileManager.default.changeCurrentDirectoryPath(mainRoot.path)
+            defer { _ = FileManager.default.changeCurrentDirectoryPath(prevCwd) }
             var runEnv = environment
             runEnv["HARNESS_PROJECT_ROOT"] = mainRoot.path
             runEnv["HARNESS_NON_INTERACTIVE"] = "1"

@@ -1,6 +1,10 @@
 import Foundation
 
 public enum SyncEngine {
+    public static let antigravityPluginRelDir = ".agents/plugins/harness"
+    public static let codexConfigRelPath = ".codex/config.toml"
+    public static let geminiSettingsRelPath = ".gemini/settings.json"
+
     public static func toClaudePath(_ pattern: String) -> String {
         if pattern.hasPrefix("**/") || pattern.hasPrefix("/") {
             return pattern
@@ -23,6 +27,10 @@ public enum SyncEngine {
         let denyPaths = HarnessConfig.dedupe(
             [
                 ".agents/skills/**",
+                ".agents/plugins/**",
+                ".agents/mcp_config.json",
+                ".codex/**",
+                ".gemini/**",
                 ".harness/**",
                 "harness.json",
                 "scripts/**",
@@ -72,7 +80,7 @@ public enum SyncEngine {
         let denyPaths = HarnessConfig.dedupe(
             ["docs/spec/**", "docs/design/**"]
             + cfg.sourcePaths
-            + [".agents/skills/**", ".harness/**", "harness.json", "scripts/**"]
+            + [".agents/skills/**", ".agents/plugins/**", ".agents/mcp_config.json", ".codex/**", ".gemini/**", ".harness/**", "harness.json", "scripts/**"]
             + cfg.protectedPaths
             + [".claude/**", "opencode.json", ".opencode/**", ".mcp.json", "AGENTS.md", "CLAUDE.md"]
         )
@@ -122,6 +130,211 @@ public enum SyncEngine {
         return try PlatformUtils.prettyJSON(["mcpServers": servers])
     }
 
+    public static func renderAntigravityPluginJSON(_ cfg: HarnessConfig) throws -> String {
+        let doc: [String: Any] = [
+            "name": "harness",
+            "displayName": "Agent Harness",
+            "description": "Workspace MCP servers managed by agent-harness (Designer <-> Planner bridge and configured stack/project MCPs).",
+        ]
+        return try PlatformUtils.prettyJSON(doc)
+    }
+
+    private static func deriveAntigravityServer(fromClaude claudeCfg: [String: Any]) -> [String: Any]? {
+        if let url = claudeCfg["url"] as? String, !url.isEmpty {
+            var out: [String: Any] = ["url": url]
+            if let headers = claudeCfg["headers"] as? [String: Any], !headers.isEmpty {
+                out["headers"] = headers
+            }
+            return out
+        }
+        if let command = claudeCfg["command"] as? String, !command.isEmpty {
+            var out: [String: Any] = ["command": command]
+            if let args = claudeCfg["args"] as? [String] {
+                out["args"] = args
+            }
+            if let env = claudeCfg["env"] as? [String: Any], !env.isEmpty {
+                out["env"] = env
+            }
+            if let cwd = claudeCfg["cwd"] as? String, !cwd.isEmpty {
+                out["cwd"] = cwd
+            } else {
+                out["cwd"] = "${PLUGIN_ROOT}/../../.."
+            }
+            return out
+        }
+        return nil
+    }
+
+    public static func renderAntigravityMcpJSON(_ cfg: HarnessConfig) throws -> String? {
+        var servers: [String: Any] = [:]
+        for name in cfg.mcpServers.keys.sorted() {
+            guard let entry = cfg.mcpServers[name] else { continue }
+            if let agyCfg = entry["antigravity"] as? [String: Any] {
+                servers[name] = agyCfg
+            } else if let claudeCfg = entry["claude"] as? [String: Any],
+                      let derived = deriveAntigravityServer(fromClaude: claudeCfg) {
+                servers[name] = derived
+            }
+        }
+        guard !servers.isEmpty else { return nil }
+        return try PlatformUtils.prettyJSON(["mcpServers": servers])
+    }
+
+    private static func tomlString(_ value: String) -> String {
+        var out = "\""
+        for scalar in value.unicodeScalars {
+            switch scalar {
+            case "\\": out += "\\\\"
+            case "\"": out += "\\\""
+            case "\n": out += "\\n"
+            case "\r": out += "\\r"
+            case "\t": out += "\\t"
+            default:
+                if scalar.value < 0x20 {
+                    out += String(format: "\\u%04X", scalar.value)
+                } else {
+                    out.unicodeScalars.append(scalar)
+                }
+            }
+        }
+        out += "\""
+        return out
+    }
+
+    private static func tomlKey(_ key: String) -> String {
+        let isBare = !key.isEmpty && key.unicodeScalars.allSatisfy { s in
+            (s.value >= 0x41 && s.value <= 0x5A) // A-Z
+                || (s.value >= 0x61 && s.value <= 0x7A) // a-z
+                || (s.value >= 0x30 && s.value <= 0x39) // 0-9
+                || s == "_" || s == "-"
+        }
+        return isBare ? key : tomlString(key)
+    }
+
+    private static func tomlStringArray(_ items: [String]) -> String {
+        "[" + items.map { tomlString($0) }.joined(separator: ", ") + "]"
+    }
+
+    private static func tomlInlineStringTable(_ dict: [String: Any]) -> String {
+        let pairs = dict.keys.sorted().compactMap { k -> String? in
+            guard let v = dict[k] else { return nil }
+            return "\(tomlKey(k)) = \(tomlString("\(v)"))"
+        }
+        return "{ " + pairs.joined(separator: ", ") + " }"
+    }
+
+    private static func deriveCodexServer(fromClaude claudeCfg: [String: Any]) -> [String: Any]? {
+        if let url = claudeCfg["url"] as? String, !url.isEmpty {
+            var out: [String: Any] = ["url": url]
+            if let headers = claudeCfg["headers"] as? [String: Any], !headers.isEmpty {
+                out["http_headers"] = headers
+            }
+            return out
+        }
+        if let command = claudeCfg["command"] as? String, !command.isEmpty {
+            var out: [String: Any] = ["command": command]
+            if let args = claudeCfg["args"] as? [String] {
+                out["args"] = args
+            }
+            if let cwd = claudeCfg["cwd"] as? String, !cwd.isEmpty {
+                out["cwd"] = cwd
+            }
+            if let env = claudeCfg["env"] as? [String: Any], !env.isEmpty {
+                out["env"] = env
+            }
+            return out
+        }
+        return nil
+    }
+
+    public static func renderCodexConfigTOML(_ cfg: HarnessConfig) -> String? {
+        var blocks: [String] = []
+        for name in cfg.mcpServers.keys.sorted() {
+            guard let entry = cfg.mcpServers[name] else { continue }
+            let spec: [String: Any]?
+            if let codexCfg = entry["codex"] as? [String: Any] {
+                spec = codexCfg
+            } else if let claudeCfg = entry["claude"] as? [String: Any] {
+                spec = deriveCodexServer(fromClaude: claudeCfg)
+            } else {
+                spec = nil
+            }
+            guard let spec else { continue }
+
+            var lines = ["[mcp_servers.\(tomlKey(name))]"]
+            if let url = spec["url"] as? String, !url.isEmpty {
+                lines.append("url = \(tomlString(url))")
+                if let bearer = spec["bearer_token_env_var"] as? String, !bearer.isEmpty {
+                    lines.append("bearer_token_env_var = \(tomlString(bearer))")
+                }
+                if let headers = (spec["http_headers"] as? [String: Any]) ?? (spec["headers"] as? [String: Any]),
+                   !headers.isEmpty {
+                    lines.append("http_headers = \(tomlInlineStringTable(headers))")
+                }
+            } else if let command = spec["command"] as? String, !command.isEmpty {
+                lines.append("command = \(tomlString(command))")
+                if let args = spec["args"] as? [String], !args.isEmpty {
+                    lines.append("args = \(tomlStringArray(args))")
+                }
+                if let cwd = spec["cwd"] as? String, !cwd.isEmpty {
+                    lines.append("cwd = \(tomlString(cwd))")
+                }
+                if let envVars = spec["env_vars"] as? [String], !envVars.isEmpty {
+                    lines.append("env_vars = \(tomlStringArray(envVars))")
+                }
+                if let env = spec["env"] as? [String: Any], !env.isEmpty {
+                    lines.append("env = \(tomlInlineStringTable(env))")
+                }
+            } else {
+                continue
+            }
+            blocks.append(lines.joined(separator: "\n"))
+        }
+        guard !blocks.isEmpty else { return nil }
+        return "# Managed by \(cfg.harnessRelDir)/bin/harness sync — do not edit directly.\n\n"
+            + blocks.joined(separator: "\n\n")
+            + "\n"
+    }
+
+    private static func deriveGeminiServer(fromClaude claudeCfg: [String: Any]) -> [String: Any]? {
+        if let httpUrl = (claudeCfg["httpUrl"] as? String) ?? (claudeCfg["url"] as? String), !httpUrl.isEmpty {
+            var out: [String: Any] = ["httpUrl": httpUrl]
+            if let headers = claudeCfg["headers"] as? [String: Any], !headers.isEmpty {
+                out["headers"] = headers
+            }
+            return out
+        }
+        if let command = claudeCfg["command"] as? String, !command.isEmpty {
+            var out: [String: Any] = ["command": command]
+            if let args = claudeCfg["args"] as? [String] {
+                out["args"] = args
+            }
+            if let env = claudeCfg["env"] as? [String: Any], !env.isEmpty {
+                out["env"] = env
+            }
+            if let cwd = claudeCfg["cwd"] as? String, !cwd.isEmpty {
+                out["cwd"] = cwd
+            }
+            return out
+        }
+        return nil
+    }
+
+    public static func renderGeminiSettingsJSON(_ cfg: HarnessConfig) throws -> String? {
+        var servers: [String: Any] = [:]
+        for name in cfg.mcpServers.keys.sorted() {
+            guard let entry = cfg.mcpServers[name] else { continue }
+            if let geminiCfg = entry["gemini"] as? [String: Any] {
+                servers[name] = geminiCfg
+            } else if let claudeCfg = entry["claude"] as? [String: Any],
+                      let derived = deriveGeminiServer(fromClaude: claudeCfg) {
+                servers[name] = derived
+            }
+        }
+        guard !servers.isEmpty else { return nil }
+        return try PlatformUtils.prettyJSON(["mcpServers": servers])
+    }
+
     public static func renderOpencodeJSON(_ cfg: HarnessConfig) throws -> String {
         var doc: [String: Any] = [
             "$schema": "https://opencode.ai/config.json",
@@ -138,7 +351,7 @@ public enum SyncEngine {
 
         let askSet = Set(cfg.askPaths)
         let denyPaths = HarnessConfig.dedupe(
-            ["docs/spec/**", "docs/design/**", ".agents/skills/**", ".harness/**", "harness.json", "scripts/**"]
+            ["docs/spec/**", "docs/design/**", ".agents/skills/**", ".agents/plugins/**", ".agents/mcp_config.json", ".codex/**", ".gemini/**", ".harness/**", "harness.json", "scripts/**"]
             + cfg.protectedPaths.filter { !askSet.contains($0) }
             + [
                 ".claude/settings.json",
@@ -315,6 +528,46 @@ public enum SyncEngine {
             try syncFile(projectRoot.appendingPathComponent(".mcp.json"), content: mcp, executable: false, checkOnly: checkOnly, drifted: &drifted, root: projectRoot)
         }
 
+        let agyPluginDir = projectRoot.appendingPathComponent(antigravityPluginRelDir)
+        let agyPluginJSON = agyPluginDir.appendingPathComponent("plugin.json")
+        let agyMcpJSON = agyPluginDir.appendingPathComponent("mcp_config.json")
+        if let agyMcp = try renderAntigravityMcpJSON(cfg) {
+            try syncFile(agyPluginJSON, content: try renderAntigravityPluginJSON(cfg), executable: false, checkOnly: checkOnly, drifted: &drifted, root: projectRoot)
+            try syncFile(agyMcpJSON, content: agyMcp, executable: false, checkOnly: checkOnly, drifted: &drifted, root: projectRoot)
+        } else {
+            let fm = FileManager.default
+            for stale in [agyPluginJSON, agyMcpJSON] {
+                if fm.fileExists(atPath: stale.path) || PlatformUtils.isSymlink(stale) {
+                    let rel = FileUtilities.relativePath(from: projectRoot, to: stale)
+                    if checkOnly {
+                        drifted.append("\(rel) (stale; all MCP servers disabled)")
+                    } else {
+                        try fm.removeItem(at: stale)
+                        print("removed: \(rel)")
+                    }
+                }
+            }
+            if !checkOnly,
+               let remaining = try? fm.contentsOfDirectory(atPath: agyPluginDir.path),
+               remaining.isEmpty {
+                try? fm.removeItem(at: agyPluginDir)
+            }
+        }
+
+        let codexConfigURL = projectRoot.appendingPathComponent(codexConfigRelPath)
+        if let codexTOML = renderCodexConfigTOML(cfg) {
+            try syncFile(codexConfigURL, content: codexTOML, executable: false, checkOnly: checkOnly, drifted: &drifted, root: projectRoot)
+        } else {
+            try removeStaleManagedFile(codexConfigURL, reason: "all MCP servers disabled", checkOnly: checkOnly, drifted: &drifted, root: projectRoot)
+        }
+
+        let geminiSettingsURL = projectRoot.appendingPathComponent(geminiSettingsRelPath)
+        if let geminiJSON = try renderGeminiSettingsJSON(cfg) {
+            try syncFile(geminiSettingsURL, content: geminiJSON, executable: false, checkOnly: checkOnly, drifted: &drifted, root: projectRoot)
+        } else {
+            try removeStaleManagedFile(geminiSettingsURL, reason: "all MCP servers disabled", checkOnly: checkOnly, drifted: &drifted, root: projectRoot)
+        }
+
         try syncFile(projectRoot.appendingPathComponent("opencode.json"), content: try renderOpencodeJSON(cfg), executable: false, checkOnly: checkOnly, drifted: &drifted, root: projectRoot)
         try syncFile(projectRoot.appendingPathComponent(".opencode/agents/executor.md"), content: renderOpencodeExecutor(cfg), executable: false, checkOnly: checkOnly, drifted: &drifted, root: projectRoot)
         try syncFile(projectRoot.appendingPathComponent(".opencode/agents/tester.md"), content: renderOpencodeTester(cfg), executable: false, checkOnly: checkOnly, drifted: &drifted, root: projectRoot)
@@ -388,6 +641,24 @@ public enum SyncEngine {
             try PlatformUtils.setExecutable(path)
         }
         print("synced: \(rel)")
+    }
+
+    private static func removeStaleManagedFile(
+        _ path: URL,
+        reason: String,
+        checkOnly: Bool,
+        drifted: inout [String],
+        root: URL
+    ) throws {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: path.path) || PlatformUtils.isSymlink(path) else { return }
+        let rel = FileUtilities.relativePath(from: root, to: path)
+        if checkOnly {
+            drifted.append("\(rel) (stale; \(reason))")
+        } else {
+            try fm.removeItem(at: path)
+            print("removed: \(rel)")
+        }
     }
 
     private static func syncCoreSkills(

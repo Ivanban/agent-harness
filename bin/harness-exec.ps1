@@ -11,6 +11,7 @@ $ErrorActionPreference = "Stop"
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $HarnessDir = Split-Path -Parent $ScriptDir
+$env:HARNESS_DIR = $HarnessDir
 $ExeName = "$Tool.exe"
 
 # 1. Explicit override directory.

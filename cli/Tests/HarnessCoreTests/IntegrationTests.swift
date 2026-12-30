@@ -861,4 +861,432 @@ struct IntegrationTests {
         let content = try String(contentsOf: marker, encoding: .utf8)
         #expect(content.contains(proj.standardizedFileURL.resolvingSymlinksInPath().path))
     }
+
+    @Test func antigravityMcpSyncDriftDisabledAndProtectedPaths() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("agy-mcp-sync-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tmp) }
+        let proj = tmp.appendingPathComponent("proj")
+        try initGitRepo(at: proj)
+
+        // 1. Initialize with ios-swift stack -> generates portable .agents/plugins/harness/{plugin.json,mcp_config.json}
+        // containing both `harness` and stack MCP `sosumi`.
+        #expect(try InitManager.run(options: .init(
+            stack: "ios-swift",
+            projectName: "AgyDemo",
+            harnessDir: Self.harnessRoot,
+            projectRoot: proj
+        )) == 0)
+
+        let pluginJSONURL = proj.appendingPathComponent(".agents/plugins/harness/plugin.json")
+        let mcpConfigURL = proj.appendingPathComponent(".agents/plugins/harness/mcp_config.json")
+        #expect(fm.fileExists(atPath: pluginJSONURL.path))
+        #expect(fm.fileExists(atPath: mcpConfigURL.path))
+
+        let pluginDoc = try HarnessConfig.loadJSONObject(at: pluginJSONURL)
+        #expect((pluginDoc["name"] as? String) == "harness")
+
+        let mcpRaw = try String(contentsOf: mcpConfigURL, encoding: .utf8)
+        // Must stay portable: no hardcoded absolute project path or /Users/ path.
+        #expect(!mcpRaw.contains(proj.path))
+        #expect(!mcpRaw.contains("/Users/"))
+
+        let mcpDoc = try HarnessConfig.loadJSONObject(at: mcpConfigURL)
+        let servers = try #require(mcpDoc["mcpServers"] as? [String: [String: Any]])
+        let harnessSrv = try #require(servers["harness"])
+        #expect((harnessSrv["command"] as? String) == "sh")
+        #expect((harnessSrv["args"] as? [String]) == ["${PLUGIN_ROOT}/../../../.harness/bin/harness", "mcp"])
+        #expect((harnessSrv["cwd"] as? String) == "${PLUGIN_ROOT}/../../..")
+
+        let sosumiSrv = try #require(servers["sosumi"])
+        #expect((sosumiSrv["url"] as? String) == "https://sosumi.ai/mcp")
+
+        // 2. Custom project MCP server without explicit `antigravity` block derives cleanly from `claude`.
+        let manifestURL = proj.appendingPathComponent("harness.json")
+        var manifest = try HarnessConfig.loadJSONObject(at: manifestURL)
+        manifest["mcpServers"] = [
+            "custom-http": [
+                "claude": ["type": "http", "url": "https://docs.example.com/mcp"],
+            ],
+            "custom-stdio": [
+                "claude": ["command": "npx", "args": ["-y", "example-mcp"]],
+            ],
+        ]
+        try PlatformUtils.prettyJSON(manifest, sortedKeys: false).write(to: manifestURL, atomically: true, encoding: .utf8)
+
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: false) == 0)
+        let updatedMcp = try HarnessConfig.loadJSONObject(at: mcpConfigURL)
+        let updatedServers = try #require(updatedMcp["mcpServers"] as? [String: [String: Any]])
+        #expect((updatedServers["custom-http"]?["url"] as? String) == "https://docs.example.com/mcp")
+        #expect((updatedServers["custom-stdio"]?["command"] as? String) == "npx")
+        #expect((updatedServers["custom-stdio"]?["args"] as? [String]) == ["-y", "example-mcp"])
+        #expect((updatedServers["custom-stdio"]?["cwd"] as? String) == "${PLUGIN_ROOT}/../../..")
+
+        // 3. `sync --check` passes when clean and catches drift in both plugin.json and mcp_config.json.
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: true) == 0)
+
+        try "{}\n".write(to: mcpConfigURL, atomically: true, encoding: .utf8)
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: true) == 1)
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: false) == 0)
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: true) == 0)
+
+        try "{}\n".write(to: pluginJSONURL, atomically: true, encoding: .utf8)
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: true) == 1)
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: false) == 0)
+
+        // 4. Protected path guardrails in .claude/automation-settings.json, .claude/settings.json, opencode.json, and verifyPaths.
+        let autoSettings = try String(contentsOf: proj.appendingPathComponent(".claude/automation-settings.json"), encoding: .utf8)
+        #expect(autoSettings.contains("Edit(/.agents/plugins/**)"))
+        #expect(autoSettings.contains("Write(/.agents/plugins/**)"))
+        #expect(autoSettings.contains("Edit(/.agents/mcp_config.json)"))
+        #expect(autoSettings.contains("Write(/.agents/mcp_config.json)"))
+
+        let claudeSettings = try String(contentsOf: proj.appendingPathComponent(".claude/settings.json"), encoding: .utf8)
+        #expect(claudeSettings.contains("Edit(/.agents/plugins/**)"))
+
+        let opencodeJSON = try String(contentsOf: proj.appendingPathComponent("opencode.json"), encoding: .utf8)
+        #expect(opencodeJSON.contains("*.agents/plugins/*"))
+        #expect(opencodeJSON.contains("*.agents/mcp_config.json"))
+
+        let cfg = try HarnessConfig.loadMerged(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"))
+        #expect(try cfg.verifyPaths(role: "executor", taskFile: "", paths: [".agents/plugins/harness/mcp_config.json"]) == [".agents/plugins/harness/mcp_config.json"])
+        #expect(try cfg.verifyPaths(role: "executor", taskFile: "", paths: [".agents/plugins/harness/plugin.json"]) == [".agents/plugins/harness/plugin.json"])
+        #expect(try cfg.verifyPaths(role: "tester", taskFile: "", paths: [".agents/plugins/harness/mcp_config.json"]) == [".agents/plugins/harness/mcp_config.json"])
+
+        // 5. `disabledMcpServers` excludes specific servers and removes stale plugin files when all are disabled.
+        manifest["mcpServers"] = [:]
+        manifest["disabledMcpServers"] = ["sosumi"]
+        try PlatformUtils.prettyJSON(manifest, sortedKeys: false).write(to: manifestURL, atomically: true, encoding: .utf8)
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: false) == 0)
+        let afterDisableSosumi = try HarnessConfig.loadJSONObject(at: mcpConfigURL)
+        let afterDisableServers = try #require(afterDisableSosumi["mcpServers"] as? [String: [String: Any]])
+        #expect(afterDisableServers["harness"] != nil)
+        #expect(afterDisableServers["sosumi"] == nil)
+
+        // Disabling ALL servers flags stale plugin files in --check and removes them on sync.
+        manifest["disabledMcpServers"] = ["harness", "sosumi"]
+        try PlatformUtils.prettyJSON(manifest, sortedKeys: false).write(to: manifestURL, atomically: true, encoding: .utf8)
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: true) == 1)
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: false) == 0)
+        #expect(!fm.fileExists(atPath: mcpConfigURL.path))
+        #expect(!fm.fileExists(atPath: pluginJSONURL.path))
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: true) == 0)
+    }
+
+    @Test func mcpServerRepoRootFallbackDisabledManifestAndHeadlessAgyIsolation() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("mcp-fallback-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tmp) }
+        let proj = tmp.appendingPathComponent("proj")
+        let wtDir = tmp.appendingPathComponent("wts")
+        let nonGitCwd = tmp.appendingPathComponent("outside-git")
+        try initGitRepo(at: proj)
+        try fm.createDirectory(at: nonGitCwd, withIntermediateDirectories: true)
+
+        #expect(try InitManager.run(options: .init(
+            stack: "none",
+            projectName: "FallbackApp",
+            harnessDir: Self.harnessRoot,
+            projectRoot: proj
+        )) == 0)
+        _ = try ProcessRunner.git(["add", "-A"], cwd: proj)
+        _ = try ProcessRunner.git(["commit", "-q", "-m", "initial"], cwd: proj)
+
+        let resolvedProj = proj.standardizedFileURL.resolvingSymlinksInPath()
+        let vendoredHarnessDir = resolvedProj.appendingPathComponent(".harness")
+
+        var baseEnv = ProcessInfo.processInfo.environment
+        baseEnv.removeValue(forKey: "HARNESS_PROJECT_ROOT")
+        baseEnv.removeValue(forKey: "HARNESS_DIR")
+        baseEnv.removeValue(forKey: "HARNESS_HEADLESS")
+
+        // 1. When CWD is outside Git, fall back to $HARNESS_DIR/..
+        var envWithHarnessDir = baseEnv
+        envWithHarnessDir["HARNESS_DIR"] = vendoredHarnessDir.path
+        let fromHarnessDir = MCPServer.resolveProjectRoot(
+            explicitRepo: nil,
+            environment: envWithHarnessDir,
+            cwd: nonGitCwd
+        )
+        #expect(fromHarnessDir.path == resolvedProj.path)
+
+        // 2. Explicit --repo overrides both non-git CWD and HARNESS_DIR (and normalizes subdirs to git root).
+        let subDir = resolvedProj.appendingPathComponent("docs/spec")
+        let fromExplicit = MCPServer.resolveProjectRoot(
+            explicitRepo: subDir,
+            environment: baseEnv,
+            cwd: nonGitCwd
+        )
+        #expect(fromExplicit.path == resolvedProj.path)
+
+        // 3. When CWD IS inside the git repo, CWD wins over an unrelated HARNESS_DIR.
+        var envWithBadHarnessDir = baseEnv
+        envWithBadHarnessDir["HARNESS_DIR"] = "/nonexistent/.harness"
+        let fromCwd = MCPServer.resolveProjectRoot(
+            explicitRepo: nil,
+            environment: envWithBadHarnessDir,
+            cwd: subDir
+        )
+        #expect(fromCwd.path == resolvedProj.path)
+
+        // 4. Worktree slot guard: even without HARNESS_HEADLESS=1, a registered slot worktree is blocked.
+        let prevCwd = fm.currentDirectoryPath
+        _ = fm.changeCurrentDirectoryPath(resolvedProj.path)
+        defer { _ = fm.changeCurrentDirectoryPath(prevCwd) }
+        #expect(try RunsManager.ensureRun(slug: "isolated", maxSlots: 2, worktreeDir: wtDir.path) == 0)
+        let slotWT = try #require(try RunsManager.worktreeURL(forRun: "isolated", startDir: resolvedProj))
+        #expect(MCPServer.isHarnessSlotWorktree(slotWT))
+        #expect(!MCPServer.isHarnessSlotWorktree(resolvedProj))
+
+        let slotList = try #require(MCPServer.handleRequest(
+            ["jsonrpc": "2.0", "id": 1, "method": "tools/list"],
+            projectRoot: slotWT,
+            environment: [:]
+        ))
+        let slotTools = ((slotList["result"] as? [String: Any])?["tools"] as? [[String: Any]]) ?? []
+        #expect(slotTools.isEmpty)
+
+        let slotCall = try #require(MCPServer.handleRequest(
+            ["jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["name": "harness_status", "arguments": [:]]],
+            projectRoot: slotWT,
+            environment: [:]
+        ))
+        #expect(((slotCall["result"] as? [String: Any])?["isError"] as? Bool) == true)
+
+        #expect(try RunsManager.clean(slug: "isolated", deleteWorktree: true, force: true) == 0)
+
+        // 5. End-to-end compiled `harness mcp` binary from outside Git (using $HARNESS_DIR fallback and --repo)
+        // and inside a headless `agy` session launched by AgentRunner.runHeadless.
+        let candidateBinDirs = [
+            Self.harnessRoot.appendingPathComponent("cli/.build/out/Products/Debug"),
+            Self.harnessRoot.appendingPathComponent("cli/.build/debug"),
+            Self.harnessRoot.appendingPathComponent("cli/.build/arm64-apple-macosx/debug"),
+            Self.harnessRoot.appendingPathComponent("cli/.build/x86_64-unknown-linux-gnu/debug"),
+        ]
+        let binDir = candidateBinDirs.first {
+            fm.isExecutableFile(atPath: $0.appendingPathComponent("harness").path)
+        }?.path ?? URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().path
+        let harnessBin = URL(fileURLWithPath: binDir).appendingPathComponent("harness")
+
+        if fm.isExecutableFile(atPath: harnessBin.path) {
+            let statusInput = [
+                #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}"#,
+                #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"harness_status","arguments":{}}}"#,
+            ].joined(separator: "\n") + "\n"
+
+            // 5a. Spawned from non-git CWD with HARNESS_DIR=<proj>/.harness (no HARNESS_PROJECT_ROOT).
+            var fallbackEnv = ProcessInfo.processInfo.environment
+            fallbackEnv.removeValue(forKey: "HARNESS_PROJECT_ROOT")
+            fallbackEnv.removeValue(forKey: "HARNESS_HEADLESS")
+            fallbackEnv["HARNESS_DIR"] = vendoredHarnessDir.path
+
+            let resFallback = try ProcessRunner.run(
+                executable: harnessBin.path,
+                arguments: ["mcp"],
+                cwd: nonGitCwd,
+                environment: fallbackEnv,
+                stdinData: Data(statusInput.utf8)
+            )
+            #expect(resFallback.succeeded)
+            let fallbackLines = resFallback.stdout.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            #expect(fallbackLines.count == 2)
+            let callObj = try #require((try JSONSerialization.jsonObject(with: Data(fallbackLines[1].utf8))) as? [String: Any])
+            let callRes = try #require(callObj["result"] as? [String: Any])
+            #expect((callRes["isError"] as? Bool) == false)
+
+            // 5b. Spawned from non-git CWD with explicit `--repo <proj>` (no HARNESS_DIR, no HARNESS_PROJECT_ROOT).
+            var repoFlagEnv = ProcessInfo.processInfo.environment
+            repoFlagEnv.removeValue(forKey: "HARNESS_PROJECT_ROOT")
+            repoFlagEnv.removeValue(forKey: "HARNESS_DIR")
+            repoFlagEnv.removeValue(forKey: "HARNESS_HEADLESS")
+
+            let resFlag = try ProcessRunner.run(
+                executable: harnessBin.path,
+                arguments: ["mcp", "--repo", resolvedProj.path],
+                cwd: nonGitCwd,
+                environment: repoFlagEnv,
+                stdinData: Data(statusInput.utf8)
+            )
+            #expect(resFlag.succeeded)
+            let flagLines = resFlag.stdout.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            #expect(flagLines.count == 2)
+            let flagObj = try #require((try JSONSerialization.jsonObject(with: Data(flagLines[1].utf8))) as? [String: Any])
+            let flagRes = try #require(flagObj["result"] as? [String: Any])
+            #expect((flagRes["isError"] as? Bool) == false)
+
+            // 5c. Headless `agy` run launched by AgentRunner.runHeadless cannot access Designer MCP tools.
+            let fakeBinDir = tmp.appendingPathComponent("fake-agy-bin")
+            try fm.createDirectory(at: fakeBinDir, withIntermediateDirectories: true)
+            let fakeAgy = fakeBinDir.appendingPathComponent("agy")
+            let agyLog = tmp.appendingPathComponent("agy-headless.log")
+            try """
+            #!/bin/sh
+            set -eu
+            printf '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\\n{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"harness_status","arguments":{}}}\\n' | "\(harnessBin.path)" mcp --repo "\(resolvedProj.path)"
+            """.write(to: fakeAgy, atomically: true, encoding: .utf8)
+            try PlatformUtils.setExecutable(fakeAgy)
+
+            var agyEnv = ProcessInfo.processInfo.environment
+            agyEnv.removeValue(forKey: "HARNESS_HEADLESS")
+            agyEnv["PATH"] = "\(fakeBinDir.path):\(agyEnv["PATH"] ?? "/usr/bin:/bin")"
+
+            let agyOK = AgentRunner.runHeadless(
+                role: "executor",
+                runner: "agy",
+                model: "test-model",
+                logURL: agyLog,
+                prompt: "Implement task",
+                tools: "",
+                settingsFile: nil,
+                cwd: resolvedProj,
+                env: agyEnv
+            )
+            #expect(agyOK)
+            let agyOut = try String(contentsOf: agyLog, encoding: .utf8)
+            let agyLines = agyOut.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            #expect(agyLines.count == 2)
+            let agyListObj = try #require((try JSONSerialization.jsonObject(with: Data(agyLines[0].utf8))) as? [String: Any])
+            let agyTools = ((agyListObj["result"] as? [String: Any])?["tools"] as? [[String: Any]]) ?? []
+            #expect(agyTools.isEmpty)
+            let agyCallObj = try #require((try JSONSerialization.jsonObject(with: Data(agyLines[1].utf8))) as? [String: Any])
+            #expect(((agyCallObj["result"] as? [String: Any])?["isError"] as? Bool) == true)
+        }
+
+        // 6. `disabledMcpServers: ["harness"]` disables tools at runtime even if MCP is invoked directly.
+        let manifestURL = resolvedProj.appendingPathComponent("harness.json")
+        var manifest = try HarnessConfig.loadJSONObject(at: manifestURL)
+        manifest["disabledMcpServers"] = ["harness"]
+        try PlatformUtils.prettyJSON(manifest, sortedKeys: false).write(to: manifestURL, atomically: true, encoding: .utf8)
+
+        #expect(MCPServer.isDisabledInManifest(projectRoot: resolvedProj))
+        let disabledList = try #require(MCPServer.handleRequest(
+            ["jsonrpc": "2.0", "id": 1, "method": "tools/list"],
+            projectRoot: resolvedProj,
+            environment: [:]
+        ))
+        let disabledTools = ((disabledList["result"] as? [String: Any])?["tools"] as? [[String: Any]]) ?? []
+        #expect(disabledTools.isEmpty)
+
+        let disabledCall = try #require(MCPServer.handleRequest(
+            ["jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["name": "harness_status", "arguments": [:]]],
+            projectRoot: resolvedProj,
+            environment: [:]
+        ))
+        #expect(((disabledCall["result"] as? [String: Any])?["isError"] as? Bool) == true)
+    }
+
+    @Test func codexAndGeminiMcpSyncDriftDisabledBackupsAndProtectedPaths() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("codex-gemini-mcp-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tmp) }
+        let proj = tmp.appendingPathComponent("proj")
+        try initGitRepo(at: proj)
+
+        // Seed pre-existing .codex/config.toml and .gemini/settings.json to verify first-adoption backups.
+        try fm.createDirectory(at: proj.appendingPathComponent(".codex"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: proj.appendingPathComponent(".gemini"), withIntermediateDirectories: true)
+        try "# old codex\n".write(to: proj.appendingPathComponent(".codex/config.toml"), atomically: true, encoding: .utf8)
+        try "{\"old\": true}\n".write(to: proj.appendingPathComponent(".gemini/settings.json"), atomically: true, encoding: .utf8)
+
+        #expect(try InitManager.run(options: .init(
+            stack: "ios-swift",
+            projectName: "MultiAgentApp",
+            harnessDir: Self.harnessRoot,
+            projectRoot: proj
+        )) == 0)
+
+        #expect(fm.fileExists(atPath: proj.appendingPathComponent(".codex/config.toml.pre-harness.bak").path))
+        #expect(fm.fileExists(atPath: proj.appendingPathComponent(".gemini/settings.json.pre-harness.bak").path))
+
+        let codexURL = proj.appendingPathComponent(".codex/config.toml")
+        let geminiURL = proj.appendingPathComponent(".gemini/settings.json")
+        #expect(fm.fileExists(atPath: codexURL.path))
+        #expect(fm.fileExists(atPath: geminiURL.path))
+
+        // 1. Verify Codex TOML schema (harness stdio + env_vars forwarding + sosumi Streamable HTTP).
+        let codexTOML = try String(contentsOf: codexURL, encoding: .utf8)
+        #expect(codexTOML.contains("[mcp_servers.harness]"))
+        #expect(codexTOML.contains("command = \".harness/bin/harness\""))
+        #expect(codexTOML.contains("args = [\"mcp\"]"))
+        #expect(codexTOML.contains("env_vars = [\"HARNESS_HEADLESS\", \"HARNESS_AGENT_ROLE\", \"HARNESS_PROJECT_ROOT\", \"HARNESS_BIN_DIR\"]"))
+        #expect(codexTOML.contains("[mcp_servers.sosumi]"))
+        #expect(codexTOML.contains("url = \"https://sosumi.ai/mcp\""))
+
+        // 2. Verify Gemini CLI JSON schema (harness stdio + sosumi `httpUrl`).
+        let geminiDoc = try HarnessConfig.loadJSONObject(at: geminiURL)
+        let geminiServers = try #require(geminiDoc["mcpServers"] as? [String: [String: Any]])
+        #expect((geminiServers["harness"]?["command"] as? String) == ".harness/bin/harness")
+        #expect((geminiServers["harness"]?["args"] as? [String]) == ["mcp"])
+        #expect((geminiServers["sosumi"]?["httpUrl"] as? String) == "https://sosumi.ai/mcp")
+
+        // 3. Custom project MCP servers derive cleanly into both Codex and Gemini configs.
+        let manifestURL = proj.appendingPathComponent("harness.json")
+        var manifest = try HarnessConfig.loadJSONObject(at: manifestURL)
+        manifest["mcpServers"] = [
+            "docs-api": [
+                "claude": [
+                    "type": "http",
+                    "url": "https://docs.example.com/mcp",
+                    "headers": ["X-Team": "core"],
+                ],
+            ],
+            "local-helper": [
+                "claude": [
+                    "command": "npx",
+                    "args": ["-y", "helper-mcp"],
+                ],
+            ],
+        ]
+        try PlatformUtils.prettyJSON(manifest, sortedKeys: false).write(to: manifestURL, atomically: true, encoding: .utf8)
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: false) == 0)
+
+        let updatedCodex = try String(contentsOf: codexURL, encoding: .utf8)
+        #expect(updatedCodex.contains("[mcp_servers.docs-api]"))
+        #expect(updatedCodex.contains("url = \"https://docs.example.com/mcp\""))
+        #expect(updatedCodex.contains("http_headers = { X-Team = \"core\" }"))
+        #expect(updatedCodex.contains("[mcp_servers.local-helper]"))
+        #expect(updatedCodex.contains("command = \"npx\""))
+
+        let updatedGemini = try HarnessConfig.loadJSONObject(at: geminiURL)
+        let updatedGeminiServers = try #require(updatedGemini["mcpServers"] as? [String: [String: Any]])
+        #expect((updatedGeminiServers["docs-api"]?["httpUrl"] as? String) == "https://docs.example.com/mcp")
+        #expect((updatedGeminiServers["local-helper"]?["command"] as? String) == "npx")
+
+        // 4. `sync --check` catches drift in both .codex/config.toml and .gemini/settings.json.
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: true) == 0)
+
+        try "# drifted\n".write(to: codexURL, atomically: true, encoding: .utf8)
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: true) == 1)
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: false) == 0)
+
+        try "{}\n".write(to: geminiURL, atomically: true, encoding: .utf8)
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: true) == 1)
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: false) == 0)
+
+        // 5. Guardrails protect .codex/** and .gemini/** across Claude, OpenCode, and verifyPaths.
+        let autoSettings = try String(contentsOf: proj.appendingPathComponent(".claude/automation-settings.json"), encoding: .utf8)
+        #expect(autoSettings.contains("Edit(/.codex/**)"))
+        #expect(autoSettings.contains("Write(/.codex/**)"))
+        #expect(autoSettings.contains("Edit(/.gemini/**)"))
+        #expect(autoSettings.contains("Write(/.gemini/**)"))
+
+        let opencodeJSON = try String(contentsOf: proj.appendingPathComponent("opencode.json"), encoding: .utf8)
+        #expect(opencodeJSON.contains("*.codex/*"))
+        #expect(opencodeJSON.contains("*.gemini/*"))
+
+        let cfg = try HarnessConfig.loadMerged(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"))
+        #expect(try cfg.verifyPaths(role: "executor", taskFile: "", paths: [".codex/config.toml", ".gemini/settings.json"]) == [".codex/config.toml", ".gemini/settings.json"])
+        #expect(try cfg.verifyPaths(role: "tester", taskFile: "", paths: [".codex/config.toml", ".gemini/settings.json"]) == [".codex/config.toml", ".gemini/settings.json"])
+
+        // 6. Disabling all MCP servers flags stale .codex/config.toml & .gemini/settings.json and removes them on sync.
+        manifest["mcpServers"] = [:]
+        manifest["disabledMcpServers"] = ["harness", "sosumi"]
+        try PlatformUtils.prettyJSON(manifest, sortedKeys: false).write(to: manifestURL, atomically: true, encoding: .utf8)
+
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: true) == 1)
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: false) == 0)
+        #expect(!fm.fileExists(atPath: codexURL.path))
+        #expect(!fm.fileExists(atPath: geminiURL.path))
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: true) == 0)
+    }
 }

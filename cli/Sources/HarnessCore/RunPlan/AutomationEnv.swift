@@ -415,6 +415,10 @@ public enum AgentRunner {
         var execName = ""
         var args: [String] = []
         var runEnv = env
+        // Keep inline discuss/spec-editor sessions isolated from Designer control MCP tools,
+        // matching `.claude/spec-editor-settings.json` for non-Claude runners (agy, opencode, etc.).
+        runEnv["HARNESS_HEADLESS"] = "1"
+        runEnv["HARNESS_AGENT_ROLE"] = role
 
         switch runner {
         case "claude":

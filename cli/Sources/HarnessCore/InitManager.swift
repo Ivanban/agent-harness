@@ -322,7 +322,15 @@ public enum InitManager {
         // 6. Back up pre-existing agent configs on first-time adoption
         var backedUpConfigs: [String] = []
         if firstAdoption {
-            for cfgRel in [".claude/settings.json", ".mcp.json", "opencode.json"] {
+            for cfgRel in [
+                ".claude/settings.json",
+                ".mcp.json",
+                "opencode.json",
+                "\(SyncEngine.antigravityPluginRelDir)/plugin.json",
+                "\(SyncEngine.antigravityPluginRelDir)/mcp_config.json",
+                SyncEngine.codexConfigRelPath,
+                SyncEngine.geminiSettingsRelPath,
+            ] {
                 let cfgURL = projectRoot.appendingPathComponent(cfgRel)
                 if fm.fileExists(atPath: cfgURL.path) {
                     let bakRel = "\(cfgRel).pre-harness.bak"

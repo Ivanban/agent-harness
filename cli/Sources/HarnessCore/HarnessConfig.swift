@@ -22,6 +22,10 @@ public struct HarnessConfig: @unchecked Sendable {
         "docs/spec/**",
         "docs/design/**",
         ".agents/skills/**",
+        ".agents/plugins/**",
+        ".agents/mcp_config.json",
+        ".codex/**",
+        ".gemini/**",
         ".harness",
         ".harness/**",
         "harness.json",
@@ -210,6 +214,9 @@ public struct HarnessConfig: @unchecked Sendable {
 
         // Built-in Designer <-> Planner MCP server (disabled only if listed in `disabledMcpServers`).
         // Hard-disabled for headless automated agents via HARNESS_HEADLESS=1 and excluded from automation settings.
+        let agyHarnessScript = relHarness == "."
+            ? "${PLUGIN_ROOT}/../../../bin/harness"
+            : "${PLUGIN_ROOT}/../../../\(relHarness)/bin/harness"
         mcpServers["harness"] = [
             "recommended": true,
             "purpose": "Designer <-> Planner bridge for inspecting runs, writing briefs, triggering plans/execution, and syncing specs from main",
@@ -220,6 +227,25 @@ public struct HarnessConfig: @unchecked Sendable {
             "opencode": [
                 "type": "local",
                 "command": ["\(relHarness)/bin/harness", "mcp"],
+            ],
+            "antigravity": [
+                "command": "sh",
+                "args": [agyHarnessScript, "mcp"],
+                "cwd": "${PLUGIN_ROOT}/../../..",
+            ],
+            "codex": [
+                "command": "\(relHarness)/bin/harness",
+                "args": ["mcp"],
+                "env_vars": [
+                    "HARNESS_HEADLESS",
+                    "HARNESS_AGENT_ROLE",
+                    "HARNESS_PROJECT_ROOT",
+                    "HARNESS_BIN_DIR",
+                ],
+            ],
+            "gemini": [
+                "command": "\(relHarness)/bin/harness",
+                "args": ["mcp"],
             ],
             "roles": ["designer"],
         ]

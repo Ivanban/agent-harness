@@ -214,12 +214,22 @@ public enum Doctor {
         if cfg.mcpServers.isEmpty {
             print("  (none configured)")
         } else {
-            let mcpOK = fm.fileExists(atPath: projectRoot.appendingPathComponent(".mcp.json").path)
+            let expectedMcpFiles = [
+                ".mcp.json",
+                "opencode.json",
+                "\(SyncEngine.antigravityPluginRelDir)/plugin.json",
+                "\(SyncEngine.antigravityPluginRelDir)/mcp_config.json",
+                SyncEngine.codexConfigRelPath,
+                SyncEngine.geminiSettingsRelPath,
+            ]
+            let missingMcpFiles = expectedMcpFiles.filter {
+                !fm.fileExists(atPath: projectRoot.appendingPathComponent($0).path)
+            }
             for name in cfg.mcpServers.keys.sorted() {
                 let purpose = (cfg.mcpServers[name]?["purpose"] as? String) ?? ""
-                let status = mcpOK
+                let status = missingMcpFiles.isEmpty
                     ? TerminalStyle.green("configured", enabled: color)
-                    : TerminalStyle.yellow("not synced (run harness sync)", enabled: color)
+                    : TerminalStyle.yellow("not synced — missing \(missingMcpFiles.joined(separator: ", ")) (run harness sync)", enabled: color)
                 print("  \(status): \(name)" + (purpose.isEmpty ? "" : " — \(purpose)"))
             }
         }
