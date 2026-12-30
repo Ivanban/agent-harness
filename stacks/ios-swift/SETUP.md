@@ -16,7 +16,7 @@ Make sure Xcode is installed and selected (`xcode-select -p`) and that you have 
 
 Sosumi (`https://sosumi.ai/mcp`) gives Planner, Executor, and Reviewer access to current Apple SDK documentation so agents verify recent APIs instead of guessing.
 
-- `.harness/bin/harness sync` automatically configures Sosumi in `.mcp.json`, `.claude/settings.json`, `opencode.json`, `.agents/plugins/harness/mcp_config.json`, `.codex/config.toml`, and `.gemini/settings.json`.
+- `.harness/bin/harness sync` automatically configures Sosumi in `.mcp.json`, `.claude/settings.json`, `opencode.json`, `.agents/plugins/harness-<slug>/mcp_config.json`, `.codex/config.toml`, and `.gemini/settings.json`.
 - To opt out in a specific project, add `"disabledMcpServers": ["sosumi"]` to `harness.json` and re-run `.harness/bin/harness sync`.
 
 ## 3. Xcode plugin for Claude Code (required for Reviewer previews)

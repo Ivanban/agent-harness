@@ -214,11 +214,12 @@ public enum Doctor {
         if cfg.mcpServers.isEmpty {
             print("  (none configured)")
         } else {
+            let agyPluginRelDir = SyncEngine.antigravityPluginRelDir(for: cfg)
             let expectedMcpFiles = [
                 ".mcp.json",
                 "opencode.json",
-                "\(SyncEngine.antigravityPluginRelDir)/plugin.json",
-                "\(SyncEngine.antigravityPluginRelDir)/mcp_config.json",
+                "\(agyPluginRelDir)/plugin.json",
+                "\(agyPluginRelDir)/mcp_config.json",
                 SyncEngine.codexConfigRelPath,
                 SyncEngine.geminiSettingsRelPath,
             ]

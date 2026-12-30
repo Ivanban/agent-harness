@@ -66,7 +66,7 @@ Install the local tools checked by `.harness/bin/harness doctor`:
 
 Context7 (`https://mcp.context7.com/mcp`) gives Planner, Executor, and Reviewer access to up-to-date Kotlin, AndroidX, Material 3, and Jetpack Compose docs so agents verify recent APIs instead of guessing.
 
-- `.harness/bin/harness sync` automatically configures Context7 in `.mcp.json`, `.claude/settings.json`, `opencode.json`, `.agents/plugins/harness/mcp_config.json`, `.codex/config.toml`, and `.gemini/settings.json`.
+- `.harness/bin/harness sync` automatically configures Context7 in `.mcp.json`, `.claude/settings.json`, `opencode.json`, `.agents/plugins/harness-<slug>/mcp_config.json`, `.codex/config.toml`, and `.gemini/settings.json`.
 - To opt out in a specific project, add `"disabledMcpServers": ["context7"]` to `harness.json` and re-run `.harness/bin/harness sync`.
 
 ## 5. Optional agent skills

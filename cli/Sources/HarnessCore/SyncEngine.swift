@@ -1,9 +1,47 @@
 import Foundation
 
 public enum SyncEngine {
-    public static let antigravityPluginRelDir = ".agents/plugins/harness"
+    public static let legacyAntigravityPluginRelDir = ".agents/plugins/harness"
+    public static let antigravityPluginsRootRelDir = ".agents/plugins"
+    public static let antigravityPluginDescription =
+        "Workspace MCP servers managed by agent-harness (Designer <-> Planner bridge and configured stack/project MCPs)."
     public static let codexConfigRelPath = ".codex/config.toml"
     public static let geminiSettingsRelPath = ".gemini/settings.json"
+
+    public static func antigravityProjectSlug(_ projectName: String) -> String {
+        var out = ""
+        var lastWasHyphen = false
+        for scalar in projectName.lowercased().unicodeScalars {
+            let isAlnum = (scalar.value >= 0x61 && scalar.value <= 0x7A) // a-z
+                || (scalar.value >= 0x30 && scalar.value <= 0x39) // 0-9
+            if isAlnum {
+                out.unicodeScalars.append(scalar)
+                lastWasHyphen = false
+            } else if !out.isEmpty && !lastWasHyphen {
+                out.append("-")
+                lastWasHyphen = true
+            }
+        }
+        if out.count > 48 {
+            out = String(out.prefix(48))
+        }
+        while out.hasSuffix("-") {
+            out.removeLast()
+        }
+        return out.isEmpty ? "project" : out
+    }
+
+    public static func antigravityPluginName(for projectName: String) -> String {
+        "harness-\(antigravityProjectSlug(projectName))"
+    }
+
+    public static func antigravityPluginRelDir(for projectName: String) -> String {
+        "\(antigravityPluginsRootRelDir)/\(antigravityPluginName(for: projectName))"
+    }
+
+    public static func antigravityPluginRelDir(for cfg: HarnessConfig) -> String {
+        antigravityPluginRelDir(for: cfg.projectName)
+    }
 
     public static func toClaudePath(_ pattern: String) -> String {
         if pattern.hasPrefix("**/") || pattern.hasPrefix("/") {
@@ -132,9 +170,9 @@ public enum SyncEngine {
 
     public static func renderAntigravityPluginJSON(_ cfg: HarnessConfig) throws -> String {
         let doc: [String: Any] = [
-            "name": "harness",
-            "displayName": "Agent Harness",
-            "description": "Workspace MCP servers managed by agent-harness (Designer <-> Planner bridge and configured stack/project MCPs).",
+            "name": antigravityPluginName(for: cfg.projectName),
+            "displayName": "Agent Harness (\(cfg.projectName))",
+            "description": antigravityPluginDescription,
         ]
         return try PlatformUtils.prettyJSON(doc)
     }
@@ -528,29 +566,52 @@ public enum SyncEngine {
             try syncFile(projectRoot.appendingPathComponent(".mcp.json"), content: mcp, executable: false, checkOnly: checkOnly, drifted: &drifted, root: projectRoot)
         }
 
-        let agyPluginDir = projectRoot.appendingPathComponent(antigravityPluginRelDir)
+        let agyPluginName = antigravityPluginName(for: cfg.projectName)
+        let agyPluginRelDir = antigravityPluginRelDir(for: cfg)
+        let agyPluginDir = projectRoot.appendingPathComponent(agyPluginRelDir)
         let agyPluginJSON = agyPluginDir.appendingPathComponent("plugin.json")
         let agyMcpJSON = agyPluginDir.appendingPathComponent("mcp_config.json")
         if let agyMcp = try renderAntigravityMcpJSON(cfg) {
             try syncFile(agyPluginJSON, content: try renderAntigravityPluginJSON(cfg), executable: false, checkOnly: checkOnly, drifted: &drifted, root: projectRoot)
             try syncFile(agyMcpJSON, content: agyMcp, executable: false, checkOnly: checkOnly, drifted: &drifted, root: projectRoot)
         } else {
-            let fm = FileManager.default
-            for stale in [agyPluginJSON, agyMcpJSON] {
-                if fm.fileExists(atPath: stale.path) || PlatformUtils.isSymlink(stale) {
-                    let rel = FileUtilities.relativePath(from: projectRoot, to: stale)
-                    if checkOnly {
-                        drifted.append("\(rel) (stale; all MCP servers disabled)")
-                    } else {
-                        try fm.removeItem(at: stale)
-                        print("removed: \(rel)")
-                    }
+            try cleanupStaleAntigravityPluginDir(
+                agyPluginDir,
+                reason: "all MCP servers disabled",
+                checkOnly: checkOnly,
+                drifted: &drifted,
+                root: projectRoot
+            )
+        }
+
+        // Remove legacy un-namespaced `.agents/plugins/harness/` directory on upgrade.
+        let legacyAgyDir = projectRoot.appendingPathComponent(legacyAntigravityPluginRelDir)
+        try cleanupStaleAntigravityPluginDir(
+            legacyAgyDir,
+            reason: "legacy un-namespaced Antigravity plugin; replaced by \(agyPluginRelDir)",
+            checkOnly: checkOnly,
+            drifted: &drifted,
+            root: projectRoot
+        )
+
+        // Remove stale harness-managed `.agents/plugins/harness-<oldslug>/` directories if projectName changed.
+        let pluginsRoot = projectRoot.appendingPathComponent(antigravityPluginsRootRelDir)
+        if let entries = try? FileManager.default.contentsOfDirectory(at: pluginsRoot, includingPropertiesForKeys: nil) {
+            for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                let name = entry.lastPathComponent
+                guard name.hasPrefix("harness-"), name != agyPluginName else { continue }
+                let manifestURL = entry.appendingPathComponent("plugin.json")
+                guard let doc = try? HarnessConfig.loadJSONObject(at: manifestURL),
+                      (doc["description"] as? String) == antigravityPluginDescription else {
+                    continue
                 }
-            }
-            if !checkOnly,
-               let remaining = try? fm.contentsOfDirectory(atPath: agyPluginDir.path),
-               remaining.isEmpty {
-                try? fm.removeItem(at: agyPluginDir)
+                try cleanupStaleAntigravityPluginDir(
+                    entry,
+                    reason: "stale Antigravity plugin for previous projectName; replaced by \(agyPluginRelDir)",
+                    checkOnly: checkOnly,
+                    drifted: &drifted,
+                    root: projectRoot
+                )
             }
         }
 
@@ -641,6 +702,45 @@ public enum SyncEngine {
             try PlatformUtils.setExecutable(path)
         }
         print("synced: \(rel)")
+    }
+
+    private static func cleanupStaleAntigravityPluginDir(
+        _ dir: URL,
+        reason: String,
+        checkOnly: Bool,
+        drifted: inout [String],
+        root: URL
+    ) throws {
+        let fm = FileManager.default
+        let staleFiles = [
+            dir.appendingPathComponent("plugin.json"),
+            dir.appendingPathComponent("mcp_config.json"),
+        ]
+        var sawManagedFile = false
+        for stale in staleFiles {
+            if fm.fileExists(atPath: stale.path) || PlatformUtils.isSymlink(stale) {
+                sawManagedFile = true
+                let rel = FileUtilities.relativePath(from: root, to: stale)
+                if checkOnly {
+                    drifted.append("\(rel) (stale; \(reason))")
+                } else {
+                    try fm.removeItem(at: stale)
+                    print("removed: \(rel)")
+                }
+            }
+        }
+        if !checkOnly {
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue,
+               let remaining = try? fm.contentsOfDirectory(atPath: dir.path),
+               remaining.isEmpty {
+                try? fm.removeItem(at: dir)
+                if !sawManagedFile {
+                    let rel = FileUtilities.relativePath(from: root, to: dir)
+                    print("removed: \(rel)")
+                }
+            }
+        }
     }
 
     private static func removeStaleManagedFile(

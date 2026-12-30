@@ -586,19 +586,31 @@ struct IntegrationTests {
             return (text, isErr)
         }
 
-        // 3. Write brief -> plan (wait: true) -> read plan & task.
+        // 3. Verify harness_status includes explicit repo identity (projectName + repoRoot).
+        let resolvedProj = proj.standardizedFileURL.resolvingSymlinksInPath()
+        let statusRes = try callTool("harness_status")
+        #expect(!statusRes.isError)
+        let statusObj = try #require((try JSONSerialization.jsonObject(with: Data(statusRes.text.utf8))) as? [String: Any])
+        #expect((statusObj["projectName"] as? String) == "MCPApp")
+        #expect((statusObj["repoRoot"] as? String) == resolvedProj.path)
+
+        // 4. Write brief -> plan (wait: true) -> read plan & task.
         let briefRes = try callTool("harness_write_brief", ["slug": "auth", "content": "Keep login minimal."])
         #expect(!briefRes.isError)
 
         let planRes = try callTool("harness_plan", ["slug": "auth", "topic": "Auth phase 1", "wait": true])
         #expect(!planRes.isError)
         #expect(planRes.text.contains("Auth Plan"))
+        #expect(planRes.text.contains("MCPApp"))
+        #expect(planRes.text.contains(resolvedProj.path))
 
         let readTask = try callTool("harness_read_run", ["slug": "auth", "task_id": "auth-01"])
         #expect(!readTask.isError)
         #expect(readTask.text.contains("Add login"))
+        #expect(readTask.text.contains("MCPApp"))
+        #expect(readTask.text.contains(resolvedProj.path))
 
-        // 4. Execute requires confirmed_by_human: true.
+        // 5. Execute requires confirmed_by_human: true.
         let deniedExec = try callTool("harness_execute", ["slug": "auth", "confirmed_by_human": false])
         #expect(deniedExec.isError)
 
@@ -608,6 +620,8 @@ struct IntegrationTests {
         let reviewRes = try callTool("harness_read_run", ["slug": "auth", "section": "review"])
         #expect(!reviewRes.isError)
         #expect(reviewRes.text.contains("VERDICT: pass"))
+        #expect(reviewRes.text.contains("MCPApp"))
+        #expect(reviewRes.text.contains(resolvedProj.path))
 
         // 5. Verify the compiled `harness mcp` binary speaks clean line-delimited JSON-RPC over STDIO (zero stray stdout).
         let harnessBin = URL(fileURLWithPath: binDir).appendingPathComponent("harness")
@@ -869,8 +883,8 @@ struct IntegrationTests {
         let proj = tmp.appendingPathComponent("proj")
         try initGitRepo(at: proj)
 
-        // 1. Initialize with ios-swift stack -> generates portable .agents/plugins/harness/{plugin.json,mcp_config.json}
-        // containing both `harness` and stack MCP `sosumi`.
+        // 1. Initialize with ios-swift stack -> generates portable per-project
+        // .agents/plugins/harness-agydemo/{plugin.json,mcp_config.json} containing both `harness` and stack MCP `sosumi`.
         #expect(try InitManager.run(options: .init(
             stack: "ios-swift",
             projectName: "AgyDemo",
@@ -878,13 +892,16 @@ struct IntegrationTests {
             projectRoot: proj
         )) == 0)
 
-        let pluginJSONURL = proj.appendingPathComponent(".agents/plugins/harness/plugin.json")
-        let mcpConfigURL = proj.appendingPathComponent(".agents/plugins/harness/mcp_config.json")
+        let pluginDirURL = proj.appendingPathComponent(".agents/plugins/harness-agydemo")
+        let pluginJSONURL = pluginDirURL.appendingPathComponent("plugin.json")
+        let mcpConfigURL = pluginDirURL.appendingPathComponent("mcp_config.json")
         #expect(fm.fileExists(atPath: pluginJSONURL.path))
         #expect(fm.fileExists(atPath: mcpConfigURL.path))
+        #expect(!fm.fileExists(atPath: proj.appendingPathComponent(".agents/plugins/harness").path))
 
         let pluginDoc = try HarnessConfig.loadJSONObject(at: pluginJSONURL)
-        #expect((pluginDoc["name"] as? String) == "harness")
+        #expect((pluginDoc["name"] as? String) == "harness-agydemo")
+        #expect((pluginDoc["displayName"] as? String) == "Agent Harness (AgyDemo)")
 
         let mcpRaw = try String(contentsOf: mcpConfigURL, encoding: .utf8)
         // Must stay portable: no hardcoded absolute project path or /Users/ path.
@@ -895,7 +912,7 @@ struct IntegrationTests {
         let servers = try #require(mcpDoc["mcpServers"] as? [String: [String: Any]])
         let harnessSrv = try #require(servers["harness"])
         #expect((harnessSrv["command"] as? String) == "sh")
-        #expect((harnessSrv["args"] as? [String]) == ["${PLUGIN_ROOT}/../../../.harness/bin/harness", "mcp"])
+        #expect((harnessSrv["args"] as? [String]) == ["${PLUGIN_ROOT}/../../../.harness/bin/harness", "mcp", "--repo", "${PLUGIN_ROOT}/../../.."])
         #expect((harnessSrv["cwd"] as? String) == "${PLUGIN_ROOT}/../../..")
 
         let sosumiSrv = try #require(servers["sosumi"])
@@ -949,16 +966,49 @@ struct IntegrationTests {
         #expect(opencodeJSON.contains("*.agents/mcp_config.json"))
 
         let cfg = try HarnessConfig.loadMerged(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"))
-        #expect(try cfg.verifyPaths(role: "executor", taskFile: "", paths: [".agents/plugins/harness/mcp_config.json"]) == [".agents/plugins/harness/mcp_config.json"])
-        #expect(try cfg.verifyPaths(role: "executor", taskFile: "", paths: [".agents/plugins/harness/plugin.json"]) == [".agents/plugins/harness/plugin.json"])
-        #expect(try cfg.verifyPaths(role: "tester", taskFile: "", paths: [".agents/plugins/harness/mcp_config.json"]) == [".agents/plugins/harness/mcp_config.json"])
+        #expect(try cfg.verifyPaths(role: "executor", taskFile: "", paths: [".agents/plugins/harness-agydemo/mcp_config.json"]) == [".agents/plugins/harness-agydemo/mcp_config.json"])
+        #expect(try cfg.verifyPaths(role: "executor", taskFile: "", paths: [".agents/plugins/harness-agydemo/plugin.json"]) == [".agents/plugins/harness-agydemo/plugin.json"])
+        #expect(try cfg.verifyPaths(role: "tester", taskFile: "", paths: [".agents/plugins/harness-agydemo/mcp_config.json"]) == [".agents/plugins/harness-agydemo/mcp_config.json"])
+
+        // 4b. Legacy un-namespaced `.agents/plugins/harness/` directory is flagged by `--check` and removed by `sync`.
+        let legacyDir = proj.appendingPathComponent(".agents/plugins/harness")
+        try fm.createDirectory(at: legacyDir, withIntermediateDirectories: true)
+        try "{\"name\":\"harness\"}\n".write(to: legacyDir.appendingPathComponent("plugin.json"), atomically: true, encoding: .utf8)
+        try "{\"mcpServers\":{}}\n".write(to: legacyDir.appendingPathComponent("mcp_config.json"), atomically: true, encoding: .utf8)
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: true) == 1)
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: false) == 0)
+        #expect(!fm.fileExists(atPath: legacyDir.path))
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: true) == 0)
+
+        // 4c. Renaming `projectName` migrates to the new slugged plugin dir, cleans up the old managed dir,
+        // and leaves unrelated user plugins in `.agents/plugins/` untouched.
+        let customPluginDir = proj.appendingPathComponent(".agents/plugins/custom-tools")
+        try fm.createDirectory(at: customPluginDir, withIntermediateDirectories: true)
+        let customPluginJSON = customPluginDir.appendingPathComponent("plugin.json")
+        try "{\"name\":\"custom-tools\",\"description\":\"User plugin\"}\n".write(to: customPluginJSON, atomically: true, encoding: .utf8)
+
+        manifest["projectName"] = "AllEvents"
+        try PlatformUtils.prettyJSON(manifest, sortedKeys: false).write(to: manifestURL, atomically: true, encoding: .utf8)
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: true) == 1)
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: false) == 0)
+        #expect(!fm.fileExists(atPath: pluginDirURL.path))
+        let renamedPluginDir = proj.appendingPathComponent(".agents/plugins/harness-allevents")
+        let renamedPluginJSON = renamedPluginDir.appendingPathComponent("plugin.json")
+        let renamedMcpJSON = renamedPluginDir.appendingPathComponent("mcp_config.json")
+        #expect(fm.fileExists(atPath: renamedPluginJSON.path))
+        #expect(fm.fileExists(atPath: renamedMcpJSON.path))
+        let renamedDoc = try HarnessConfig.loadJSONObject(at: renamedPluginJSON)
+        #expect((renamedDoc["name"] as? String) == "harness-allevents")
+        #expect((renamedDoc["displayName"] as? String) == "Agent Harness (AllEvents)")
+        #expect(fm.fileExists(atPath: customPluginJSON.path))
+        #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: true) == 0)
 
         // 5. `disabledMcpServers` excludes specific servers and removes stale plugin files when all are disabled.
         manifest["mcpServers"] = [:]
         manifest["disabledMcpServers"] = ["sosumi"]
         try PlatformUtils.prettyJSON(manifest, sortedKeys: false).write(to: manifestURL, atomically: true, encoding: .utf8)
         #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: false) == 0)
-        let afterDisableSosumi = try HarnessConfig.loadJSONObject(at: mcpConfigURL)
+        let afterDisableSosumi = try HarnessConfig.loadJSONObject(at: renamedMcpJSON)
         let afterDisableServers = try #require(afterDisableSosumi["mcpServers"] as? [String: [String: Any]])
         #expect(afterDisableServers["harness"] != nil)
         #expect(afterDisableServers["sosumi"] == nil)
@@ -968,8 +1018,9 @@ struct IntegrationTests {
         try PlatformUtils.prettyJSON(manifest, sortedKeys: false).write(to: manifestURL, atomically: true, encoding: .utf8)
         #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: true) == 1)
         #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: false) == 0)
-        #expect(!fm.fileExists(atPath: mcpConfigURL.path))
-        #expect(!fm.fileExists(atPath: pluginJSONURL.path))
+        #expect(!fm.fileExists(atPath: renamedMcpJSON.path))
+        #expect(!fm.fileExists(atPath: renamedPluginJSON.path))
+        #expect(fm.fileExists(atPath: customPluginJSON.path))
         #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: true) == 0)
     }
 
@@ -1093,6 +1144,10 @@ struct IntegrationTests {
             let callObj = try #require((try JSONSerialization.jsonObject(with: Data(fallbackLines[1].utf8))) as? [String: Any])
             let callRes = try #require(callObj["result"] as? [String: Any])
             #expect((callRes["isError"] as? Bool) == false)
+            let fallbackText = ((callRes["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+            let fallbackPayload = try #require((try JSONSerialization.jsonObject(with: Data(fallbackText.utf8))) as? [String: Any])
+            #expect((fallbackPayload["projectName"] as? String) == "FallbackApp")
+            #expect((fallbackPayload["repoRoot"] as? String) == resolvedProj.path)
 
             // 5b. Spawned from non-git CWD with explicit `--repo <proj>` (no HARNESS_DIR, no HARNESS_PROJECT_ROOT).
             var repoFlagEnv = ProcessInfo.processInfo.environment
@@ -1113,6 +1168,10 @@ struct IntegrationTests {
             let flagObj = try #require((try JSONSerialization.jsonObject(with: Data(flagLines[1].utf8))) as? [String: Any])
             let flagRes = try #require(flagObj["result"] as? [String: Any])
             #expect((flagRes["isError"] as? Bool) == false)
+            let flagText = ((flagRes["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+            let flagPayload = try #require((try JSONSerialization.jsonObject(with: Data(flagText.utf8))) as? [String: Any])
+            #expect((flagPayload["projectName"] as? String) == "FallbackApp")
+            #expect((flagPayload["repoRoot"] as? String) == resolvedProj.path)
 
             // 5c. Headless `agy` run launched by AgentRunner.runHeadless cannot access Designer MCP tools.
             let fakeBinDir = tmp.appendingPathComponent("fake-agy-bin")
@@ -1288,5 +1347,73 @@ struct IntegrationTests {
         #expect(!fm.fileExists(atPath: codexURL.path))
         #expect(!fm.fileExists(atPath: geminiURL.path))
         #expect(try SyncEngine.sync(projectRoot: proj, harnessDir: proj.appendingPathComponent(".harness"), checkOnly: true) == 0)
+    }
+
+    @Test func antigravityMultiProjectNoCollisionAndRepoIdentity() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("agy-multi-proj-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tmp) }
+
+        let projA = tmp.appendingPathComponent("timall")
+        let projB = tmp.appendingPathComponent("AllEvents")
+        try initGitRepo(at: projA)
+        try initGitRepo(at: projB)
+
+        #expect(try InitManager.run(options: .init(
+            stack: "none",
+            projectName: "timall",
+            harnessDir: Self.harnessRoot,
+            projectRoot: projA
+        )) == 0)
+        #expect(try InitManager.run(options: .init(
+            stack: "none",
+            projectName: "AllEvents",
+            harnessDir: Self.harnessRoot,
+            projectRoot: projB
+        )) == 0)
+
+        let pluginDirA = projA.appendingPathComponent(".agents/plugins/harness-timall")
+        let pluginDirB = projB.appendingPathComponent(".agents/plugins/harness-allevents")
+        let docA = try HarnessConfig.loadJSONObject(at: pluginDirA.appendingPathComponent("plugin.json"))
+        let docB = try HarnessConfig.loadJSONObject(at: pluginDirB.appendingPathComponent("plugin.json"))
+        #expect((docA["name"] as? String) == "harness-timall")
+        #expect((docA["displayName"] as? String) == "Agent Harness (timall)")
+        #expect((docB["name"] as? String) == "harness-allevents")
+        #expect((docB["displayName"] as? String) == "Agent Harness (AllEvents)")
+        #expect((docA["name"] as? String) != (docB["name"] as? String))
+
+        // Verify `${PLUGIN_ROOT}/../../..` resolves to each project's exact repo root even when CWD is the OTHER repo.
+        let resolvedA = projA.standardizedFileURL.resolvingSymlinksInPath()
+        let resolvedB = projB.standardizedFileURL.resolvingSymlinksInPath()
+        let expandedRepoB = pluginDirB.appendingPathComponent("../../..")
+        let resolvedFromPluginRootB = MCPServer.resolveProjectRoot(
+            explicitRepo: expandedRepoB,
+            environment: [:],
+            cwd: resolvedA
+        )
+        #expect(resolvedFromPluginRootB.path == resolvedB.path)
+
+        // Verify harness_status returns distinct projectName & repoRoot for each repo.
+        func statusIdentity(for root: URL) throws -> (String, String) {
+            let resp = try #require(MCPServer.handleRequest([
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": ["name": "harness_status", "arguments": [:]],
+            ], projectRoot: root, environment: [:]))
+            let result = try #require(resp["result"] as? [String: Any])
+            let content = try #require(result["content"] as? [[String: Any]])
+            let text = try #require(content.first?["text"] as? String)
+            let payload = try #require((try JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any])
+            return (
+                try #require(payload["projectName"] as? String),
+                try #require(payload["repoRoot"] as? String)
+            )
+        }
+
+        let idA = try statusIdentity(for: resolvedA)
+        let idB = try statusIdentity(for: resolvedFromPluginRootB)
+        #expect(idA.0 == "timall")
+        #expect(idA.1 == resolvedA.path)
+        #expect(idB.0 == "AllEvents")
+        #expect(idB.1 == resolvedB.path)
     }
 }

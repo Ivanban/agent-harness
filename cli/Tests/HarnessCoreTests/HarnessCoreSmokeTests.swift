@@ -178,6 +178,16 @@ struct HarnessCoreTests {
         #expect(try CoreCommands.followLatestLog(logsDir: tmp, once: true, color: false) == 0)
     }
 
+    @Test func antigravityProjectSlugSanitization() {
+        #expect(SyncEngine.antigravityProjectSlug("AllEvents") == "allevents")
+        #expect(SyncEngine.antigravityProjectSlug("timall") == "timall")
+        #expect(SyncEngine.antigravityProjectSlug("My Cool App 2.0!") == "my-cool-app-2-0")
+        #expect(SyncEngine.antigravityProjectSlug("___foo---bar___") == "foo-bar")
+        #expect(SyncEngine.antigravityProjectSlug("   !!!") == "project")
+        #expect(SyncEngine.antigravityPluginName(for: "AllEvents") == "harness-allevents")
+        #expect(SyncEngine.antigravityPluginRelDir(for: "AllEvents") == ".agents/plugins/harness-allevents")
+    }
+
     @Test func sha256MatchesKnownVector() {
         #expect(SHA256.hex(string: "abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
         #expect(SHA256.hex(string: "") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
@@ -212,8 +222,9 @@ struct HarnessCoreTests {
         #expect(fm.fileExists(atPath: proj.appendingPathComponent("harness.json").path))
         #expect(fm.fileExists(atPath: proj.appendingPathComponent(".harness/.vendored.json").path))
         #expect(fm.fileExists(atPath: proj.appendingPathComponent(".mcp.json").path))
-        #expect(fm.fileExists(atPath: proj.appendingPathComponent(".agents/plugins/harness/plugin.json").path))
-        #expect(fm.fileExists(atPath: proj.appendingPathComponent(".agents/plugins/harness/mcp_config.json").path))
+        #expect(fm.fileExists(atPath: proj.appendingPathComponent(".agents/plugins/harness-demoapp/plugin.json").path))
+        #expect(fm.fileExists(atPath: proj.appendingPathComponent(".agents/plugins/harness-demoapp/mcp_config.json").path))
+        #expect(!fm.fileExists(atPath: proj.appendingPathComponent(".agents/plugins/harness").path))
         #expect(fm.fileExists(atPath: proj.appendingPathComponent(".codex/config.toml").path))
         #expect(fm.fileExists(atPath: proj.appendingPathComponent(".gemini/settings.json").path))
         #expect(fm.fileExists(atPath: proj.appendingPathComponent("scripts/run-plan.sh").path))

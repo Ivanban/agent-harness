@@ -230,7 +230,7 @@ public struct HarnessConfig: @unchecked Sendable {
             ],
             "antigravity": [
                 "command": "sh",
-                "args": [agyHarnessScript, "mcp"],
+                "args": [agyHarnessScript, "mcp", "--repo", "${PLUGIN_ROOT}/../../.."],
                 "cwd": "${PLUGIN_ROOT}/../../..",
             ],
             "codex": [

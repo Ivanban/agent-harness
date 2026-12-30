@@ -230,7 +230,7 @@ public enum MCPServer {
         [
             [
                 "name": "harness_status",
-                "description": "Show main branch spec cleanliness and all active parallel harness runs (slots, stages, pending tasks, blocking/wording questions, review verdicts, spec sync drift, and mirror paths).",
+                "description": "Show repository identity (projectName, repoRoot), main branch spec cleanliness, and all active parallel harness runs (slots, stages, pending tasks, blocking/wording questions, review verdicts, spec sync drift, and mirror paths).",
                 "inputSchema": [
                     "type": "object",
                     "properties": [String: Any](),
@@ -409,8 +409,19 @@ public enum MCPServer {
 
     // MARK: - Tool Implementations
 
+    private static func resolveProjectName(mainRoot: URL) -> String {
+        let manifestURL = mainRoot.appendingPathComponent("harness.json")
+        if let doc = try? HarnessConfig.loadJSONObject(at: manifestURL),
+           let name = doc["projectName"] as? String,
+           !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return name
+        }
+        return mainRoot.lastPathComponent
+    }
+
     private static func toolStatus(projectRoot: URL) throws -> String {
         let (mainRoot, commonDir) = try RunsManager.getRepoTopology(startDir: projectRoot)
+        let projectName = resolveProjectName(mainRoot: mainRoot)
         let baseBranch = RunsManager.defaultBaseBranch(mainRoot: mainRoot)
         let headShort = (try? ProcessRunner.git(["rev-parse", "--short", "HEAD"], cwd: mainRoot, check: false))?
             .stdout.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -471,6 +482,8 @@ public enum MCPServer {
         }
 
         let payload: [String: Any] = [
+            "projectName": projectName,
+            "repoRoot": mainRoot.path,
             "mainBranch": baseBranch,
             "mainHead": headShort,
             "dirtySpecPathsOnMain": dirtySpecs,
@@ -487,6 +500,7 @@ public enum MCPServer {
         let section = ((args["section"] as? String) ?? "summary").lowercased()
         let taskID = (args["task_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let (mainRoot, commonDir) = try RunsManager.getRepoTopology(startDir: projectRoot)
+        let projectName = resolveProjectName(mainRoot: mainRoot)
         let fm = FileManager.default
 
         let isSingle = (slug == "single")
@@ -523,7 +537,7 @@ public enum MCPServer {
                 let files = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
                     .filter { $0.lastPathComponent.hasPrefix("\(taskID)-") && $0.lastPathComponent.hasSuffix(".md") }
                 if let match = files.first, let body = try? String(contentsOf: match, encoding: .utf8) {
-                    return ("# Task file: \(sub)/\(match.lastPathComponent)\n\n\(body)", false)
+                    return ("# Task file: \(sub)/\(match.lastPathComponent)\n- Project: `\(projectName)` (`\(mainRoot.path)`)\n\n\(body)", false)
                 }
             }
             return ("error: task '\(taskID)' not found in pending/ or done/ for run '\(slug)'.", true)
@@ -554,6 +568,7 @@ public enum MCPServer {
         if section == "summary" || section == "all" {
             var headerLines = [
                 "# Run: `\(slug)` (`\(branch)`)",
+                "- Project: `\(projectName)` (`\(mainRoot.path)`)",
                 "- Pending tasks: \(pendingFiles.count)",
             ]
             if !isSingle {
@@ -588,6 +603,8 @@ public enum MCPServer {
                 headerLines.append("- Pending task files: " + pendingFiles.map { "`\($0.lastPathComponent)`" }.joined(separator: ", "))
             }
             parts.append(headerLines.joined(separator: "\n"))
+        } else {
+            parts.append("Project: `\(projectName)` (`\(mainRoot.path)`)")
         }
 
         if section == "plan" || section == "all" || section == "summary" {
